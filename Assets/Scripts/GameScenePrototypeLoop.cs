@@ -18,7 +18,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private readonly HashSet<int> tappedSet = new HashSet<int>();
     private readonly List<int> fakeTiles = new List<int>();
     private readonly Dictionary<RectTransform, Vector2> driftOriginalPositions = new Dictionary<RectTransform, Vector2>();
-    private readonly HashSet<AbilityType> unlockedAbilities = new HashSet<AbilityType>();
+    private readonly HashSet<string> unlockedAbilities = new HashSet<string>();
 
     private TMP_Text phaseText;
     private TMP_Text promptText;
@@ -34,6 +34,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private bool abilityUsedThisSignal;
     private bool stabilizeNextSignal;
     private bool isInputTimeLimited;
+    private bool awaitingDesignationChoice;
+    private bool retryCurrentDesignationRequested;
+    private bool exitToMenuRequested;
     private float inputDeadline;
 
     private int score;
@@ -41,6 +44,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private int bestCombo;
     private int correctSignals;
     private int totalSignalsSeen;
+    private int playerLevel;
+    private int playerXp;
+    private int nextLevelXp;
 
     private Color promptDefaultColor;
     private PromptChallenge activeChallenge;
@@ -120,17 +126,17 @@ public class GameScenePrototypeLoop : MonoBehaviour
         bestCombo = 0;
         correctSignals = 0;
         totalSignalsSeen = 0;
-        unlockedAbilities.Clear();
-        currentAbility = AbilityType.None;
+        LoadPersistentProgress();
         UpdateScoreText();
         SetCellsInteractable(false);
         ResetCellVisuals();
 
-        for (var designationIndex = 0; designationIndex < StoryDesignations.Length; designationIndex++)
+        var designationIndex = Mathf.Clamp(playerLevel - 1, 0, StoryDesignations.Length - 1);
+        while (designationIndex < StoryDesignations.Length)
         {
             var config = StoryDesignations[designationIndex];
+            combo = 0;
             ConfigureGrid(config.Rows, config.Columns);
-            UnlockAbilitiesForDesignation(config.DesignationNumber);
 
             SetPhase($"Designation {config.DesignationNumber}: {config.DisplayName}");
             promptText.text = $"Signals: {config.SignalCount}    Reveal: {config.RevealSeconds:0.0}s";
@@ -179,6 +185,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 SetCellsInteractable(false);
 
                 var pointsEarned = 0;
+                var xpEarned = 0;
                 if (inputWasCorrect)
                 {
                     correctSignals += 1;
@@ -190,6 +197,19 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
                     pointsEarned = CalculateSignalScore(activeChallenge);
                     score += pointsEarned;
+                    xpEarned = CalculateSignalXp(activeChallenge);
+                    var progressionDelta = MetaProgressionService.AddXp(xpEarned);
+                    LoadPersistentProgress();
+                    if (progressionDelta.LeveledUp)
+                    {
+                        promptText.text = $"Level Up! {progressionDelta.PreviousLevel} -> {progressionDelta.NewLevel}";
+                    }
+
+                    if (progressionDelta.NewlyUnlockedAbilities.Count > 0)
+                    {
+                        promptText.text = $"Unlocked: {FormatAbilityName(progressionDelta.NewlyUnlockedAbilities[progressionDelta.NewlyUnlockedAbilities.Count - 1])}";
+                    }
+
                     SetPhase("Signal stabilized");
                 }
                 else
@@ -199,17 +219,34 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 }
 
                 UpdateScoreText();
-                yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, pointsEarned));
+                yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, pointsEarned, xpEarned));
                 ResetCellVisuals();
                 ResetDrift();
                 yield return new WaitForSeconds(0.25f);
             }
 
-            if (designationIndex < StoryDesignations.Length - 1)
+            if (designationIndex >= StoryDesignations.Length - 1)
             {
+                designationIndex += 1;
+                continue;
+            }
+
+            LoadPersistentProgress();
+            var nextDesignation = config.DesignationNumber + 1;
+            if (playerLevel >= nextDesignation)
+            {
+                designationIndex += 1;
                 SetPhase($"Designation {config.DesignationNumber} complete");
-                promptText.text = "Preparing next designation...";
+                promptText.text = $"Designation {nextDesignation} unlocked";
                 yield return new WaitForSeconds(0.7f);
+                continue;
+            }
+
+            yield return StartCoroutine(WaitForDesignationGateChoice(config.DesignationNumber, nextDesignation));
+            if (exitToMenuRequested)
+            {
+                SceneManager.LoadScene("1_MenuScene");
+                yield break;
             }
         }
 
@@ -217,6 +254,52 @@ public class GameScenePrototypeLoop : MonoBehaviour
         SetCellsInteractable(false);
         ShowRunSummary();
         WireEndButtons();
+    }
+
+    private IEnumerator WaitForDesignationGateChoice(int currentDesignation, int nextDesignation)
+    {
+        SetCellsInteractable(false);
+        awaitingDesignationChoice = true;
+        retryCurrentDesignationRequested = false;
+        exitToMenuRequested = false;
+
+        var xpRemaining = Mathf.Max(0, nextLevelXp - playerXp);
+        SetPhase($"Designation {nextDesignation} locked");
+        promptText.text =
+            $"Need Level {nextDesignation} to continue.\n" +
+            $"Earn {xpRemaining} more XP.\n" +
+            "Retry this designation or return to menu.";
+
+        abilityButton.onClick.RemoveAllListeners();
+        pauseButton.onClick.RemoveAllListeners();
+        SetButtonLabel(abilityButton, "Retry Designation");
+        SetButtonLabel(pauseButton, "Back To Menu");
+
+        abilityButton.onClick.AddListener(() =>
+        {
+            retryCurrentDesignationRequested = true;
+            awaitingDesignationChoice = false;
+        });
+
+        pauseButton.onClick.AddListener(() =>
+        {
+            exitToMenuRequested = true;
+            awaitingDesignationChoice = false;
+        });
+
+        while (awaitingDesignationChoice)
+        {
+            yield return null;
+        }
+
+        if (retryCurrentDesignationRequested)
+        {
+            SetPhase($"Designation {currentDesignation} retry");
+            promptText.text = "Re-running current designation...";
+            yield return new WaitForSeconds(0.45f);
+        }
+
+        WireUtilityButtons();
     }
 
     private bool BindSceneUi()
@@ -781,32 +864,21 @@ public class GameScenePrototypeLoop : MonoBehaviour
         promptText.text = "Reveal Echo used";
     }
 
-    private void UnlockAbilitiesForDesignation(int designationNumber)
+    private void LoadPersistentProgress()
     {
-        var unlockedNow = new List<AbilityType>();
-        if (designationNumber >= 4 && unlockedAbilities.Add(AbilityType.RevealEcho))
+        var progress = MetaProgressionService.GetProgress();
+        playerLevel = progress.Level;
+        playerXp = progress.Xp;
+        nextLevelXp = progress.NextLevelXp;
+
+        unlockedAbilities.Clear();
+        foreach (var abilityId in progress.UnlockedAbilities)
         {
-            unlockedNow.Add(AbilityType.RevealEcho);
-            currentAbility = AbilityType.RevealEcho;
+            unlockedAbilities.Add(abilityId);
         }
 
-        if (designationNumber >= 7 && unlockedAbilities.Add(AbilityType.StabilizeSignal))
-        {
-            unlockedNow.Add(AbilityType.StabilizeSignal);
-            currentAbility = AbilityType.StabilizeSignal;
-        }
-
-        if (designationNumber >= 9 && unlockedAbilities.Add(AbilityType.PurgeNoise))
-        {
-            unlockedNow.Add(AbilityType.PurgeNoise);
-            currentAbility = AbilityType.PurgeNoise;
-        }
-
+        currentAbility = ResolveDefaultAbility();
         UpdateAbilityButtonState();
-        if (unlockedNow.Count > 0)
-        {
-            promptText.text = $"Ability unlocked: {unlockedNow[unlockedNow.Count - 1]}";
-        }
     }
 
     private void UpdateAbilityButtonState()
@@ -818,7 +890,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
             return;
         }
 
-        SetButtonLabel(abilityButton, currentAbility.ToString());
+        SetButtonLabel(abilityButton, FormatAbilityName(GetAbilityId(currentAbility)));
         abilityButton.interactable = true;
     }
 
@@ -841,14 +913,33 @@ public class GameScenePrototypeLoop : MonoBehaviour
         return 55 + complexity * 22 + combo * 9;
     }
 
-    private IEnumerator ShowRoundResultFlash(bool success, int pointsEarned)
+    private int CalculateSignalXp(PromptChallenge challenge)
+    {
+        var complexity = 1;
+        if (challenge.Kind == PromptKind.Sequence)
+        {
+            complexity += challenge.Targets.Count;
+        }
+        else if (challenge.Kind == PromptKind.MultiSelect)
+        {
+            complexity += challenge.TargetSet.Count;
+        }
+        else if (challenge.Kind == PromptKind.Anomaly)
+        {
+            complexity += 2;
+        }
+
+        return 12 + complexity * 3;
+    }
+
+    private IEnumerator ShowRoundResultFlash(bool success, int pointsEarned, int xpEarned)
     {
         promptText.color = success
             ? new Color(0.36f, 0.95f, 0.55f, 1f)
             : new Color(1f, 0.42f, 0.42f, 1f);
 
         promptText.text = success
-            ? $"+{pointsEarned} signal integrity"
+            ? $"+{pointsEarned} score  |  +{xpEarned} XP"
             : "Signal lost";
 
         yield return new WaitForSeconds(0.4f);
@@ -1009,7 +1100,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
             $"Designation chain complete\n" +
             $"Correct: {correctSignals}/{totalSignalsSeen}\n" +
             $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
-        scoreText.text = $"Final Score: {score}";
+        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}   XP {playerXp}/{nextLevelXp}";
     }
 
     private void WireEndButtons()
@@ -1031,7 +1122,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private void UpdateScoreText()
     {
-        scoreText.text = $"Score: {score}    Combo: x{combo}";
+        scoreText.text = $"Score: {score}    Combo: x{combo}    Lvl {playerLevel}    XP {playerXp}/{nextLevelXp}";
     }
 
     private static TMP_Text FindTextByName(string objectName)
@@ -1113,6 +1204,61 @@ public class GameScenePrototypeLoop : MonoBehaviour
         if (labelText != null)
         {
             labelText.text = label;
+        }
+    }
+
+    private AbilityType ResolveDefaultAbility()
+    {
+        if (IsAbilityUnlocked(AbilityType.PurgeNoise))
+        {
+            return AbilityType.PurgeNoise;
+        }
+
+        if (IsAbilityUnlocked(AbilityType.StabilizeSignal))
+        {
+            return AbilityType.StabilizeSignal;
+        }
+
+        if (IsAbilityUnlocked(AbilityType.RevealEcho))
+        {
+            return AbilityType.RevealEcho;
+        }
+
+        return AbilityType.None;
+    }
+
+    private bool IsAbilityUnlocked(AbilityType abilityType)
+    {
+        return unlockedAbilities.Contains(GetAbilityId(abilityType));
+    }
+
+    private static string GetAbilityId(AbilityType abilityType)
+    {
+        switch (abilityType)
+        {
+            case AbilityType.RevealEcho:
+                return "RevealEcho";
+            case AbilityType.StabilizeSignal:
+                return "StabilizeSignal";
+            case AbilityType.PurgeNoise:
+                return "PurgeNoise";
+            default:
+                return string.Empty;
+        }
+    }
+
+    private static string FormatAbilityName(string abilityId)
+    {
+        switch (abilityId)
+        {
+            case "RevealEcho":
+                return "Reveal Echo";
+            case "StabilizeSignal":
+                return "Stabilize Signal";
+            case "PurgeNoise":
+                return "Purge Noise";
+            default:
+                return "Ability";
         }
     }
 
