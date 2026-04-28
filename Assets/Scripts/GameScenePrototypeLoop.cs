@@ -9,6 +9,7 @@ using UnityEngine.UI;
 public class GameScenePrototypeLoop : MonoBehaviour
 {
     private const string GameSceneName = "2_GameScene";
+    private const int TotalRounds = 10;
 
     private readonly List<Button> cellButtons = new List<Button>();
     private readonly List<UnityAction> cellHandlers = new List<UnityAction>();
@@ -24,6 +25,10 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private int expectedCellIndex;
     private int score;
     private int combo;
+    private int bestCombo;
+    private int correctRounds;
+    private bool runCompleted;
+    private Color promptDefaultColor;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
@@ -52,6 +57,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
         WireCellButtons();
         WireUtilityButtons();
+        promptDefaultColor = promptText.color;
         StartCoroutine(RunPrototypeLoop());
     }
 
@@ -90,14 +96,17 @@ public class GameScenePrototypeLoop : MonoBehaviour
         var round = 0;
         score = 0;
         combo = 0;
+        bestCombo = 0;
+        correctRounds = 0;
+        runCompleted = false;
         UpdateScoreText();
         SetCellsInteractable(false);
         ResetCellVisuals();
 
-        while (true)
+        while (round < TotalRounds)
         {
             round += 1;
-            SetPhase("Transmission incoming");
+            SetPhase($"Round {round}/{TotalRounds} - Transmission incoming");
             promptText.text = "Observe the active signal tile";
             yield return new WaitForSeconds(0.45f);
 
@@ -111,7 +120,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
             isAwaitingInput = true;
             inputWasCorrect = false;
             SetCellsInteractable(true);
-            SetPhase("Decode input");
+            SetPhase($"Round {round}/{TotalRounds} - Decode input");
 
             var timeoutAt = Time.time + 4.0f;
             while (Time.time < timeoutAt && isAwaitingInput)
@@ -122,10 +131,18 @@ public class GameScenePrototypeLoop : MonoBehaviour
             SetCellsInteractable(false);
             isAwaitingInput = false;
 
+            var roundPoints = 0;
             if (inputWasCorrect)
             {
                 combo += 1;
-                score += 100 + combo * 10;
+                if (combo > bestCombo)
+                {
+                    bestCombo = combo;
+                }
+
+                correctRounds += 1;
+                roundPoints = 100 + combo * 10;
+                score += roundPoints;
                 SetPhase("Signal stabilized");
                 promptText.text = "Correct decode";
             }
@@ -137,9 +154,15 @@ public class GameScenePrototypeLoop : MonoBehaviour
             }
 
             UpdateScoreText();
+            yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, roundPoints));
             yield return new WaitForSeconds(0.8f);
             ResetCellVisuals();
         }
+
+        runCompleted = true;
+        SetCellsInteractable(false);
+        ShowRunSummary();
+        WireEndButtons();
     }
 
     private IEnumerator FlickerSignalCell(int cellIndex)
@@ -181,8 +204,14 @@ public class GameScenePrototypeLoop : MonoBehaviour
         if (abilityButton != null)
         {
             abilityButton.onClick.RemoveAllListeners();
+            SetButtonLabel(abilityButton, "Ability");
             abilityButton.onClick.AddListener(() =>
             {
+                if (runCompleted)
+                {
+                    return;
+                }
+
                 promptText.text = "Ability placeholder: coming soon";
             });
         }
@@ -190,8 +219,14 @@ public class GameScenePrototypeLoop : MonoBehaviour
         if (pauseButton != null)
         {
             pauseButton.onClick.RemoveAllListeners();
+            SetButtonLabel(pauseButton, "Pause");
             pauseButton.onClick.AddListener(() =>
             {
+                if (runCompleted)
+                {
+                    return;
+                }
+
                 promptText.text = "Pause placeholder: coming soon";
             });
         }
@@ -252,6 +287,41 @@ public class GameScenePrototypeLoop : MonoBehaviour
         scoreText.text = $"Score: {score}    Combo: x{combo}";
     }
 
+    private void ShowRunSummary()
+    {
+        var accuracy = (correctRounds / (float)TotalRounds) * 100f;
+        SetPhase("Run complete");
+        promptText.color = promptDefaultColor;
+        promptText.text =
+            $"Correct: {correctRounds}/{TotalRounds}\n" +
+            $"Accuracy: {accuracy:0}%\n" +
+            $"Best Combo: x{bestCombo}";
+        scoreText.text = $"Final Score: {score}";
+    }
+
+    private void WireEndButtons()
+    {
+        if (abilityButton != null)
+        {
+            abilityButton.onClick.RemoveAllListeners();
+            SetButtonLabel(abilityButton, "Replay");
+            abilityButton.onClick.AddListener(() =>
+            {
+                SceneManager.LoadScene(GameSceneName);
+            });
+        }
+
+        if (pauseButton != null)
+        {
+            pauseButton.onClick.RemoveAllListeners();
+            SetButtonLabel(pauseButton, "Back To Menu");
+            pauseButton.onClick.AddListener(() =>
+            {
+                SceneManager.LoadScene("1_MenuScene");
+            });
+        }
+    }
+
     private static TMP_Text FindTextByName(string objectName)
     {
         var texts = FindObjectsByType<TMP_Text>(FindObjectsSortMode.None);
@@ -278,6 +348,29 @@ public class GameScenePrototypeLoop : MonoBehaviour
         }
 
         return null;
+    }
+
+    private static void SetButtonLabel(Button button, string label)
+    {
+        var labelText = button.GetComponentInChildren<TMP_Text>(true);
+        if (labelText != null)
+        {
+            labelText.text = label;
+        }
+    }
+
+    private IEnumerator ShowRoundResultFlash(bool success, int pointsEarned)
+    {
+        promptText.color = success
+            ? new Color(0.36f, 0.95f, 0.55f, 1f)
+            : new Color(1f, 0.42f, 0.42f, 1f);
+
+        promptText.text = success
+            ? $"+{pointsEarned} signal integrity"
+            : "Signal lost";
+
+        yield return new WaitForSeconds(0.4f);
+        promptText.color = promptDefaultColor;
     }
 
     private static int ExtractCellNumber(string buttonName)
