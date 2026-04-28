@@ -40,6 +40,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private bool retryCurrentDesignationRequested;
     private bool exitToMenuRequested;
     private float inputDeadline;
+    private float inputStartedAt;
+    private float currentInputWindowDuration;
 
     private int score;
     private int combo;
@@ -183,6 +185,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 }
 
                 SetCellsInteractable(false);
+                var responseSeconds = Mathf.Max(0f, Time.time - inputStartedAt);
 
                 var pointsEarned = 0;
                 var xpEarned = 0;
@@ -198,6 +201,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
                     pointsEarned = CalculateSignalScore(activeChallenge);
                     score += pointsEarned;
                     xpEarned = CalculateSignalXp(activeChallenge);
+                    xpEarned += CalculateSpeedXpBonus(responseSeconds, currentInputWindowDuration, isInputTimeLimited);
                     var progressionDelta = MetaProgressionService.AddXp(xpEarned);
                     LoadPersistentProgress();
                     if (progressionDelta.LeveledUp)
@@ -219,7 +223,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 }
 
                 UpdateScoreText();
-                yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, pointsEarned, xpEarned));
+                yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, pointsEarned, xpEarned, responseSeconds));
                 ResetCellVisuals();
                 ResetDrift();
                 yield return new WaitForSeconds(0.25f);
@@ -672,8 +676,10 @@ public class GameScenePrototypeLoop : MonoBehaviour
         SetCellsInteractable(true);
 
         var expectedTaps = Mathf.Max(1, challenge.Targets.Count);
+        currentInputWindowDuration = 2.7f + expectedTaps * 0.9f;
+        inputStartedAt = Time.time;
         inputDeadline = hasTimeLimit
-            ? Time.time + 2.7f + expectedTaps * 0.9f
+            ? Time.time + currentInputWindowDuration
             : float.PositiveInfinity;
     }
 
@@ -990,18 +996,54 @@ public class GameScenePrototypeLoop : MonoBehaviour
         return 12 + complexity * 3;
     }
 
-    private IEnumerator ShowRoundResultFlash(bool success, int pointsEarned, int xpEarned)
+    private IEnumerator ShowRoundResultFlash(bool success, int pointsEarned, int xpEarned, float responseSeconds)
     {
         promptText.color = success
             ? new Color(0.36f, 0.95f, 0.55f, 1f)
             : new Color(1f, 0.42f, 0.42f, 1f);
 
         promptText.text = success
-            ? $"+{pointsEarned} score  |  +{xpEarned} XP"
+            ? $"+{pointsEarned} score  |  +{xpEarned} XP  |  {responseSeconds:0.00}s"
             : "Signal lost";
 
         yield return new WaitForSeconds(0.4f);
         promptText.color = promptDefaultColor;
+    }
+
+    private static int CalculateSpeedXpBonus(float responseSeconds, float inputWindowDuration, bool isTimeLimited)
+    {
+        if (!isTimeLimited || inputWindowDuration <= 0f)
+        {
+            if (responseSeconds <= 0.9f)
+            {
+                return 8;
+            }
+
+            if (responseSeconds <= 1.6f)
+            {
+                return 4;
+            }
+
+            return 0;
+        }
+
+        var ratio = responseSeconds / inputWindowDuration;
+        if (ratio <= 0.35f)
+        {
+            return 12;
+        }
+
+        if (ratio <= 0.6f)
+        {
+            return 6;
+        }
+
+        if (ratio <= 0.85f)
+        {
+            return 2;
+        }
+
+        return 0;
     }
 
     private void SetCellsInteractable(bool isInteractable)
