@@ -9,26 +9,63 @@ using UnityEngine.UI;
 public class GameScenePrototypeLoop : MonoBehaviour
 {
     private const string GameSceneName = "2_GameScene";
-    private const int TotalRounds = 10;
 
     private readonly List<Button> cellButtons = new List<Button>();
     private readonly List<UnityAction> cellHandlers = new List<UnityAction>();
+    private readonly List<int> currentSequence = new List<int>();
+    private readonly List<int> inputSequence = new List<int>();
+    private readonly HashSet<int> targetSet = new HashSet<int>();
+    private readonly HashSet<int> tappedSet = new HashSet<int>();
+    private readonly List<int> fakeTiles = new List<int>();
+    private readonly Dictionary<RectTransform, Vector2> driftOriginalPositions = new Dictionary<RectTransform, Vector2>();
+    private readonly HashSet<AbilityType> unlockedAbilities = new HashSet<AbilityType>();
 
     private TMP_Text phaseText;
     private TMP_Text promptText;
     private TMP_Text scoreText;
     private Button abilityButton;
     private Button pauseButton;
+    private RectTransform gridRoot;
+    private GridLayoutGroup gridLayout;
 
     private bool isAwaitingInput;
+    private bool runCompleted;
     private bool inputWasCorrect;
-    private int expectedCellIndex;
+    private bool abilityUsedThisSignal;
+    private bool stabilizeNextSignal;
+    private bool isInputTimeLimited;
+    private float inputDeadline;
+
     private int score;
     private int combo;
     private int bestCombo;
-    private int correctRounds;
-    private bool runCompleted;
+    private int correctSignals;
+    private int totalSignalsSeen;
+
     private Color promptDefaultColor;
+    private PromptChallenge activeChallenge;
+    private AbilityType currentAbility;
+
+    private readonly Color idleColor = new Color(0.09f, 0.2f, 0.3f, 0.95f);
+    private readonly Color activeSignalColor = new Color(0.2f, 0.66f, 0.88f, 1f);
+    private readonly Color anomalyColor = new Color(0.88f, 0.48f, 0.95f, 1f);
+    private readonly Color fakeSignalColor = new Color(0.48f, 0.36f, 0.88f, 1f);
+
+    private static readonly DesignationConfig[] StoryDesignations =
+    {
+        new DesignationConfig(1, "Intern Initiate", 2, 2, 6, 2.5f, false, false, false, false, false, false, false, false, 1),
+        new DesignationConfig(2, "Signal Trainee", 2, 3, 6, 2.2f, true, false, false, false, false, false, false, false, 2),
+        new DesignationConfig(3, "Junior Decoder", 3, 3, 8, 2.0f, true, false, false, false, false, false, false, false, 2),
+        new DesignationConfig(4, "Certified Decoder", 3, 3, 8, 1.8f, true, false, false, false, false, false, false, false, 2),
+        new DesignationConfig(5, "Signal Specialist", 3, 4, 10, 1.7f, false, true, false, false, false, false, false, false, 1),
+        new DesignationConfig(6, "Relay Operator", 4, 4, 10, 1.6f, true, true, false, true, false, false, false, false, 2),
+        new DesignationConfig(7, "Senior Operator", 4, 4, 10, 1.5f, true, true, false, true, true, false, false, false, 2),
+        new DesignationConfig(8, "Signal Analyst", 4, 5, 10, 1.4f, true, true, false, true, true, true, false, false, 2),
+        new DesignationConfig(9, "Deep Space Analyst", 5, 5, 10, 1.3f, true, true, true, true, true, true, false, false, 3),
+        new DesignationConfig(10, "Signal Architect", 5, 5, 10, 1.2f, true, true, true, true, true, true, true, true, 3),
+        new DesignationConfig(11, "Neural Decoder", 5, 6, 12, 1.1f, true, true, true, true, true, true, true, true, 3),
+        new DesignationConfig(12, "Master Relay Engineer", 6, 6, 12, 1.0f, true, true, true, true, true, true, true, true, 4)
+    };
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
@@ -51,14 +88,20 @@ public class GameScenePrototypeLoop : MonoBehaviour
     {
         if (!BindSceneUi())
         {
-            Debug.LogError("Game scene UI not found. Expected PhaseText/PromptText/ScoreText and Cell_1..Cell_9.");
+            Debug.LogError("Game scene UI not found. Expected PhaseText, PromptText, ScoreText, GridRoot, AbilityButton, PauseButton.");
+            return;
+        }
+
+        if (!EnsureCellPoolSize(36))
+        {
+            Debug.LogError("Story mode needs at least one template cell under GridRoot.");
             return;
         }
 
         WireCellButtons();
         WireUtilityButtons();
         promptDefaultColor = promptText.color;
-        StartCoroutine(RunPrototypeLoop());
+        StartCoroutine(RunStoryModeLoop());
     }
 
     private void OnDestroy()
@@ -69,94 +112,105 @@ public class GameScenePrototypeLoop : MonoBehaviour
         }
     }
 
-    private bool BindSceneUi()
+    private IEnumerator RunStoryModeLoop()
     {
-        phaseText = FindTextByName("PhaseText");
-        promptText = FindTextByName("PromptText");
-        scoreText = FindTextByName("ScoreText");
-        abilityButton = FindButtonByName("AbilityButton");
-        pauseButton = FindButtonByName("PauseButton");
-
-        var allButtons = FindObjectsByType<Button>(FindObjectsSortMode.None);
-        for (var i = 0; i < allButtons.Length; i++)
-        {
-            var button = allButtons[i];
-            if (button.gameObject.name.StartsWith("Cell_"))
-            {
-                cellButtons.Add(button);
-            }
-        }
-
-        cellButtons.Sort((a, b) => ExtractCellNumber(a.name).CompareTo(ExtractCellNumber(b.name)));
-        return phaseText != null && promptText != null && scoreText != null && cellButtons.Count == 9;
-    }
-
-    private IEnumerator RunPrototypeLoop()
-    {
-        var round = 0;
+        runCompleted = false;
         score = 0;
         combo = 0;
         bestCombo = 0;
-        correctRounds = 0;
-        runCompleted = false;
+        correctSignals = 0;
+        totalSignalsSeen = 0;
+        unlockedAbilities.Clear();
+        currentAbility = AbilityType.None;
         UpdateScoreText();
         SetCellsInteractable(false);
         ResetCellVisuals();
 
-        while (round < TotalRounds)
+        for (var designationIndex = 0; designationIndex < StoryDesignations.Length; designationIndex++)
         {
-            round += 1;
-            SetPhase($"Round {round}/{TotalRounds} - Transmission incoming");
-            promptText.text = "Observe the active signal tile";
-            yield return new WaitForSeconds(0.45f);
+            var config = StoryDesignations[designationIndex];
+            ConfigureGrid(config.Rows, config.Columns);
+            UnlockAbilitiesForDesignation(config.DesignationNumber);
 
-            expectedCellIndex = Random.Range(0, cellButtons.Count);
-            yield return StartCoroutine(FlickerSignalCell(expectedCellIndex));
+            SetPhase($"Designation {config.DesignationNumber}: {config.DisplayName}");
+            promptText.text = $"Signals: {config.SignalCount}    Reveal: {config.RevealSeconds:0.0}s";
+            yield return new WaitForSeconds(0.9f);
 
-            SetPhase("Signal collapse");
-            promptText.text = "Tap the tile you just observed";
-            yield return new WaitForSeconds(0.25f);
-
-            isAwaitingInput = true;
-            inputWasCorrect = false;
-            SetCellsInteractable(true);
-            SetPhase($"Round {round}/{TotalRounds} - Decode input");
-
-            var timeoutAt = Time.time + 4.0f;
-            while (Time.time < timeoutAt && isAwaitingInput)
+            for (var signal = 1; signal <= config.SignalCount; signal++)
             {
-                yield return null;
-            }
+                totalSignalsSeen += 1;
+                abilityUsedThisSignal = false;
+                stabilizeNextSignal = false;
 
-            SetCellsInteractable(false);
-            isAwaitingInput = false;
+                activeChallenge = BuildChallenge(config, signal);
+                SetPhase($"Designation {config.DesignationNumber} - Signal {signal}/{config.SignalCount}");
+                promptText.text = activeChallenge.PromptText;
+                yield return new WaitForSeconds(0.25f);
 
-            var roundPoints = 0;
-            if (inputWasCorrect)
-            {
-                combo += 1;
-                if (combo > bestCombo)
+                yield return StartCoroutine(ObserveChallenge(config, activeChallenge));
+
+                SetPhase("Signal collapse");
+                promptText.text = activeChallenge.InputPromptText;
+                yield return new WaitForSeconds(0.18f);
+
+                var hasTimeLimit = config.DesignationNumber > 2;
+                BeginInputWindow(activeChallenge, hasTimeLimit);
+                if (isInputTimeLimited)
                 {
-                    bestCombo = combo;
+                    while (Time.time < inputDeadline && isAwaitingInput)
+                    {
+                        yield return null;
+                    }
+                }
+                else
+                {
+                    while (isAwaitingInput)
+                    {
+                        yield return null;
+                    }
                 }
 
-                correctRounds += 1;
-                roundPoints = 100 + combo * 10;
-                score += roundPoints;
-                SetPhase("Signal stabilized");
-                promptText.text = "Correct decode";
-            }
-            else
-            {
-                combo = 0;
-                SetPhase("Signal lost");
-                promptText.text = "Wrong tile or timeout";
+                if (isAwaitingInput && isInputTimeLimited)
+                {
+                    inputWasCorrect = false;
+                    isAwaitingInput = false;
+                }
+
+                SetCellsInteractable(false);
+
+                var pointsEarned = 0;
+                if (inputWasCorrect)
+                {
+                    correctSignals += 1;
+                    combo += 1;
+                    if (combo > bestCombo)
+                    {
+                        bestCombo = combo;
+                    }
+
+                    pointsEarned = CalculateSignalScore(activeChallenge);
+                    score += pointsEarned;
+                    SetPhase("Signal stabilized");
+                }
+                else
+                {
+                    combo = 0;
+                    SetPhase("Signal lost");
+                }
+
+                UpdateScoreText();
+                yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, pointsEarned));
+                ResetCellVisuals();
+                ResetDrift();
+                yield return new WaitForSeconds(0.25f);
             }
 
-            UpdateScoreText();
-            yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, roundPoints));
-            yield return new WaitForSeconds(0.8f);
-            ResetCellVisuals();
+            if (designationIndex < StoryDesignations.Length - 1)
+            {
+                SetPhase($"Designation {config.DesignationNumber} complete");
+                promptText.text = "Preparing next designation...";
+                yield return new WaitForSeconds(0.7f);
+            }
         }
 
         runCompleted = true;
@@ -165,30 +219,450 @@ public class GameScenePrototypeLoop : MonoBehaviour
         WireEndButtons();
     }
 
-    private IEnumerator FlickerSignalCell(int cellIndex)
+    private bool BindSceneUi()
+    {
+        phaseText = FindTextByName("PhaseText");
+        promptText = FindTextByName("PromptText");
+        scoreText = FindTextByName("ScoreText");
+        abilityButton = FindButtonByName("AbilityButton");
+        pauseButton = FindButtonByName("PauseButton");
+        gridRoot = FindRectByName("GridRoot");
+        if (gridRoot != null)
+        {
+            gridLayout = gridRoot.GetComponent<GridLayoutGroup>();
+        }
+
+        var allButtons = FindObjectsByType<Button>(FindObjectsSortMode.None);
+        for (var i = 0; i < allButtons.Length; i++)
+        {
+            if (allButtons[i].gameObject.name.StartsWith("Cell_"))
+            {
+                cellButtons.Add(allButtons[i]);
+            }
+        }
+
+        cellButtons.Sort((a, b) => ExtractCellNumber(a.name).CompareTo(ExtractCellNumber(b.name)));
+        return phaseText != null
+            && promptText != null
+            && scoreText != null
+            && abilityButton != null
+            && pauseButton != null
+            && gridRoot != null
+            && cellButtons.Count > 0;
+    }
+
+    private bool EnsureCellPoolSize(int requiredCount)
+    {
+        if (cellButtons.Count == 0)
+        {
+            return false;
+        }
+
+        var template = cellButtons[0];
+        var createdCount = cellButtons.Count;
+        while (createdCount < requiredCount)
+        {
+            var clone = Instantiate(template.gameObject, template.transform.parent);
+            createdCount += 1;
+            clone.name = $"Cell_{createdCount}";
+        }
+
+        cellButtons.Clear();
+        var buttons = FindObjectsByType<Button>(FindObjectsSortMode.None);
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            if (buttons[i].gameObject.name.StartsWith("Cell_"))
+            {
+                cellButtons.Add(buttons[i]);
+            }
+        }
+
+        cellButtons.Sort((a, b) => ExtractCellNumber(a.name).CompareTo(ExtractCellNumber(b.name)));
+        for (var i = 0; i < cellButtons.Count; i++)
+        {
+            SetButtonLabel(cellButtons[i], (i + 1).ToString());
+        }
+
+        return cellButtons.Count >= requiredCount;
+    }
+
+    private void ConfigureGrid(int rows, int columns)
+    {
+        RefreshCellButtonsFromGridRoot();
+        var activeCellCount = rows * columns;
+        EnsureCellPoolSize(activeCellCount);
+        RefreshCellButtonsFromGridRoot();
+
+        for (var i = 0; i < cellButtons.Count; i++)
+        {
+            cellButtons[i].gameObject.SetActive(i < activeCellCount);
+        }
+
+        if (gridLayout == null)
+        {
+            return;
+        }
+
+        gridLayout.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        gridLayout.constraintCount = columns;
+
+        var width = gridRoot.rect.width > 1f ? gridRoot.rect.width : 560f;
+        var height = gridRoot.rect.height > 1f ? gridRoot.rect.height : 560f;
+        var horizontalPadding = gridLayout.padding.left + gridLayout.padding.right + gridLayout.spacing.x * (columns - 1);
+        var verticalPadding = gridLayout.padding.top + gridLayout.padding.bottom + gridLayout.spacing.y * (rows - 1);
+        var sizeX = (width - horizontalPadding) / columns;
+        var sizeY = (height - verticalPadding) / rows;
+        var cellSize = Mathf.Clamp(Mathf.Min(sizeX, sizeY), 66f, 170f);
+        gridLayout.cellSize = new Vector2(cellSize, cellSize);
+        LayoutRebuilder.ForceRebuildLayoutImmediate(gridRoot);
+    }
+
+    private PromptChallenge BuildChallenge(DesignationConfig config, int signalNumber)
+    {
+        var stage = signalNumber <= 3 ? 0 : (signalNumber <= 7 ? 1 : 2);
+        var activeCells = Mathf.Min(config.Rows * config.Columns, cellButtons.Count);
+        var challenge = new PromptChallenge();
+
+        var promptKind = ResolvePromptKind(config, stage);
+        challenge.Kind = promptKind;
+
+        if (promptKind == PromptKind.Sequence)
+        {
+            var sequenceLength = config.BaseSequenceLength + stage;
+            sequenceLength = Mathf.Clamp(sequenceLength, 2, 7);
+            challenge.Targets = BuildUniqueIndices(sequenceLength, activeCells);
+            challenge.PromptText = $"Observe sequence ({challenge.Targets.Count})";
+            challenge.InputPromptText = $"Replay sequence in order ({challenge.Targets.Count})";
+            return challenge;
+        }
+
+        if (promptKind == PromptKind.MultiSelect)
+        {
+            var count = Mathf.Clamp(3 + stage, 3, 6);
+            challenge.Targets = BuildUniqueIndices(count, activeCells);
+            challenge.TargetSet = new HashSet<int>(challenge.Targets);
+            challenge.PromptText = $"Observe {count} linked signals";
+            challenge.InputPromptText = $"Select all {count} linked signals";
+            return challenge;
+        }
+
+        if (promptKind == PromptKind.Anomaly)
+        {
+            challenge.Targets = BuildUniqueIndices(1, activeCells);
+            challenge.PromptText = "Observe and locate anomalous glyph";
+            challenge.InputPromptText = "Tap the anomalous glyph";
+            return challenge;
+        }
+
+        challenge.Targets = BuildUniqueIndices(1, activeCells);
+        challenge.PromptText = "Observe primary signal node";
+        challenge.InputPromptText = "Tap primary signal node";
+        return challenge;
+    }
+
+    private PromptKind ResolvePromptKind(DesignationConfig config, int stage)
+    {
+        if (config.DesignationNumber == 2)
+        {
+            return PromptKind.Sequence;
+        }
+
+        var available = new List<PromptKind>();
+        if (config.AllowSingle)
+        {
+            available.Add(PromptKind.Single);
+        }
+
+        if (config.AllowSequence)
+        {
+            available.Add(PromptKind.Sequence);
+        }
+
+        if (config.AllowAnomaly)
+        {
+            available.Add(PromptKind.Anomaly);
+        }
+
+        if (config.AllowMultiSelect)
+        {
+            available.Add(PromptKind.MultiSelect);
+        }
+
+        if (available.Count == 0)
+        {
+            return PromptKind.Single;
+        }
+
+        if (!config.MixedPrompts)
+        {
+            return available[0];
+        }
+
+        if (stage == 0)
+        {
+            return available.Contains(PromptKind.Single) ? PromptKind.Single : available[0];
+        }
+
+        if (stage == 1)
+        {
+            return available.Contains(PromptKind.Sequence) ? PromptKind.Sequence : available[Random.Range(0, available.Count)];
+        }
+
+        return available[Random.Range(0, available.Count)];
+    }
+
+    private IEnumerator ObserveChallenge(DesignationConfig config, PromptChallenge challenge)
     {
         ResetCellVisuals();
-        var cellImage = cellButtons[cellIndex].GetComponent<Image>();
+        fakeTiles.Clear();
+        var activeCellCount = Mathf.Min(config.Rows * config.Columns, cellButtons.Count);
+
+        var stabilizeCurrentSignal = stabilizeNextSignal;
+        stabilizeNextSignal = false;
+
+        if (config.EnableColorMask && !stabilizeCurrentSignal)
+        {
+            ApplyColorMask(activeCellCount);
+        }
+
+        if (config.EnableDrift && !stabilizeCurrentSignal)
+        {
+            ApplyDrift(activeCellCount, 4f + config.DesignationNumber);
+        }
+
+        if (config.EnableFakeTiles && !stabilizeCurrentSignal)
+        {
+            BuildFakeTiles(activeCellCount, config.FakeTileCount, challenge.Targets);
+            HighlightTiles(fakeTiles, fakeSignalColor);
+        }
+
+        if (challenge.Kind == PromptKind.Sequence)
+        {
+            yield return StartCoroutine(RevealSequenceOrdered(config, challenge, stabilizeCurrentSignal));
+        }
+        else if (challenge.Kind == PromptKind.Anomaly)
+        {
+            HighlightTiles(challenge.Targets, anomalyColor);
+        }
+        else
+        {
+            HighlightTiles(challenge.Targets, activeSignalColor);
+
+            if (config.EnableFlicker && !stabilizeCurrentSignal)
+            {
+                yield return StartCoroutine(FlickerWithDesync(config.RevealSeconds, challenge.Targets));
+            }
+            else
+            {
+                yield return new WaitForSeconds(config.RevealSeconds);
+            }
+        }
+
+        ResetCellVisuals();
+        ResetDrift();
+    }
+
+    private IEnumerator RevealSequenceOrdered(DesignationConfig config, PromptChallenge challenge, bool stabilizeCurrentSignal)
+    {
+        var stepDuration = Mathf.Clamp(config.RevealSeconds / Mathf.Max(1, challenge.Targets.Count), 0.2f, 0.7f);
+        for (var i = 0; i < challenge.Targets.Count; i++)
+        {
+            ResetTargetTiles(challenge.Targets);
+            var targetIndex = challenge.Targets[i];
+            if (!IsValidCellIndex(targetIndex))
+            {
+                continue;
+            }
+
+            var image = cellButtons[targetIndex].GetComponent<Image>();
+            if (image == null)
+            {
+                continue;
+            }
+
+            if (config.EnableFlicker && !stabilizeCurrentSignal)
+            {
+                var end = Time.time + stepDuration;
+                while (Time.time < end)
+                {
+                    image.color = Random.value > 0.3f ? activeSignalColor : idleColor;
+                    yield return new WaitForSeconds(0.05f);
+                }
+
+                image.color = activeSignalColor;
+                yield return new WaitForSeconds(0.03f);
+            }
+            else
+            {
+                image.color = activeSignalColor;
+                yield return new WaitForSeconds(stepDuration);
+            }
+        }
+    }
+
+    private IEnumerator FlickerWithDesync(float duration, IReadOnlyList<int> targets)
+    {
+        var endTime = Time.time + duration;
+        while (Time.time < endTime)
+        {
+            for (var i = 0; i < targets.Count; i++)
+            {
+                var index = targets[i];
+                if (!IsValidCellIndex(index))
+                {
+                    continue;
+                }
+
+                var image = cellButtons[index].GetComponent<Image>();
+                if (image == null)
+                {
+                    continue;
+                }
+
+                image.color = Random.value > 0.35f ? activeSignalColor : idleColor;
+            }
+
+            yield return new WaitForSeconds(0.07f + Random.Range(0f, 0.05f));
+        }
+    }
+
+    private void BeginInputWindow(PromptChallenge challenge, bool hasTimeLimit)
+    {
+        inputWasCorrect = false;
+        isAwaitingInput = true;
+        inputSequence.Clear();
+        tappedSet.Clear();
+        activeChallenge = challenge;
+        isInputTimeLimited = hasTimeLimit;
+        SetCellsInteractable(true);
+
+        var expectedTaps = Mathf.Max(1, challenge.Targets.Count);
+        inputDeadline = hasTimeLimit
+            ? Time.time + 2.7f + expectedTaps * 0.9f
+            : float.PositiveInfinity;
+    }
+
+    private void HandleCellTapped(int tappedIndex)
+    {
+        if (!isAwaitingInput)
+        {
+            return;
+        }
+
+        if (!IsValidCellIndex(tappedIndex))
+        {
+            inputWasCorrect = false;
+            isAwaitingInput = false;
+            return;
+        }
+
+        if (activeChallenge.Kind == PromptKind.MultiSelect)
+        {
+            HandleMultiSelectTap(tappedIndex);
+            return;
+        }
+
+        if (activeChallenge.Kind == PromptKind.Sequence)
+        {
+            HandleSequenceTap(tappedIndex);
+            return;
+        }
+
+        var expected = activeChallenge.Targets[0];
+        inputWasCorrect = tappedIndex == expected;
+        isAwaitingInput = false;
+        HighlightTapFeedback(tappedIndex, inputWasCorrect ? TapFeedbackState.CorrectCompleted : TapFeedbackState.Incorrect);
+    }
+
+    private void HandleSequenceTap(int tappedIndex)
+    {
+        inputSequence.Add(tappedIndex);
+        var sequencePos = inputSequence.Count - 1;
+        if (sequencePos >= activeChallenge.Targets.Count)
+        {
+            inputWasCorrect = false;
+            isAwaitingInput = false;
+            HighlightTapFeedback(tappedIndex, TapFeedbackState.Incorrect);
+            return;
+        }
+
+        var expected = activeChallenge.Targets[sequencePos];
+        if (tappedIndex != expected)
+        {
+            inputWasCorrect = false;
+            isAwaitingInput = false;
+            HighlightTapFeedback(tappedIndex, TapFeedbackState.Incorrect);
+            return;
+        }
+
+        if (inputSequence.Count == activeChallenge.Targets.Count)
+        {
+            inputWasCorrect = true;
+            isAwaitingInput = false;
+            HighlightTapFeedback(tappedIndex, TapFeedbackState.CorrectCompleted);
+            return;
+        }
+
+        HighlightTapFeedback(tappedIndex, TapFeedbackState.CorrectProgress);
+        promptText.text = $"Good. Step {inputSequence.Count + 1}/{activeChallenge.Targets.Count}";
+    }
+
+    private void HandleMultiSelectTap(int tappedIndex)
+    {
+        if (tappedSet.Contains(tappedIndex))
+        {
+            return;
+        }
+
+        if (!activeChallenge.TargetSet.Contains(tappedIndex))
+        {
+            inputWasCorrect = false;
+            isAwaitingInput = false;
+            HighlightTapFeedback(tappedIndex, TapFeedbackState.Incorrect);
+            return;
+        }
+
+        tappedSet.Add(tappedIndex);
+        HighlightTapFeedback(tappedIndex, TapFeedbackState.CorrectProgress);
+        if (tappedSet.Count == activeChallenge.TargetSet.Count)
+        {
+            inputWasCorrect = true;
+            isAwaitingInput = false;
+            var finalIndex = tappedIndex;
+            HighlightTapFeedback(finalIndex, TapFeedbackState.CorrectCompleted);
+        }
+    }
+
+    private void HighlightTapFeedback(int tappedIndex, TapFeedbackState state)
+    {
+        if (!IsValidCellIndex(tappedIndex))
+        {
+            return;
+        }
+
+        var cellImage = cellButtons[tappedIndex].GetComponent<Image>();
         if (cellImage == null)
         {
-            yield break;
+            return;
         }
 
-        for (var i = 0; i < 3; i++)
+        switch (state)
         {
-            cellImage.color = new Color(0.20f, 0.66f, 0.88f, 1f);
-            yield return new WaitForSeconds(0.12f);
-            cellImage.color = new Color(0.09f, 0.2f, 0.3f, 0.95f);
-            yield return new WaitForSeconds(0.10f);
+            case TapFeedbackState.CorrectProgress:
+                cellImage.color = new Color(0.2f, 0.66f, 0.88f, 1f);
+                break;
+            case TapFeedbackState.CorrectCompleted:
+                cellImage.color = new Color(0.2f, 0.75f, 0.35f, 1f);
+                break;
+            default:
+                cellImage.color = new Color(0.82f, 0.28f, 0.26f, 1f);
+                break;
         }
-
-        cellImage.color = new Color(0.20f, 0.66f, 0.88f, 1f);
-        yield return new WaitForSeconds(0.35f);
-        cellImage.color = new Color(0.09f, 0.2f, 0.3f, 0.95f);
     }
 
     private void WireCellButtons()
     {
+        cellHandlers.Clear();
         for (var i = 0; i < cellButtons.Count; i++)
         {
             var capture = i;
@@ -201,67 +675,194 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private void WireUtilityButtons()
     {
-        if (abilityButton != null)
+        abilityButton.onClick.RemoveAllListeners();
+        pauseButton.onClick.RemoveAllListeners();
+
+        abilityButton.onClick.AddListener(HandleAbilityPressed);
+        pauseButton.onClick.AddListener(() =>
         {
-            abilityButton.onClick.RemoveAllListeners();
-            SetButtonLabel(abilityButton, "Ability");
-            abilityButton.onClick.AddListener(() =>
+            if (!runCompleted)
             {
-                if (runCompleted)
-                {
-                    return;
-                }
-
-                promptText.text = "Ability placeholder: coming soon";
-            });
-        }
-
-        if (pauseButton != null)
-        {
-            pauseButton.onClick.RemoveAllListeners();
-            SetButtonLabel(pauseButton, "Pause");
-            pauseButton.onClick.AddListener(() =>
-            {
-                if (runCompleted)
-                {
-                    return;
-                }
-
                 promptText.text = "Pause placeholder: coming soon";
-            });
-        }
+                return;
+            }
+
+            SceneManager.LoadScene("1_MenuScene");
+        });
+
+        SetButtonLabel(pauseButton, "Pause");
+        UpdateAbilityButtonState();
     }
 
-    private void HandleCellTapped(int tappedIndex)
+    private void HandleAbilityPressed()
     {
-        if (!isAwaitingInput)
+        if (runCompleted)
         {
+            SceneManager.LoadScene(GameSceneName);
             return;
         }
 
-        inputWasCorrect = tappedIndex == expectedCellIndex;
-        isAwaitingInput = false;
-        HighlightTapFeedback(tappedIndex, inputWasCorrect);
-    }
-
-    private void HighlightTapFeedback(int tappedIndex, bool wasCorrect)
-    {
-        var cellImage = cellButtons[tappedIndex].GetComponent<Image>();
-        if (cellImage == null)
+        if (currentAbility == AbilityType.None)
         {
+            promptText.text = "No abilities unlocked yet";
             return;
         }
 
-        cellImage.color = wasCorrect
-            ? new Color(0.2f, 0.75f, 0.35f, 1f)
-            : new Color(0.82f, 0.28f, 0.26f, 1f);
+        if (abilityUsedThisSignal)
+        {
+            promptText.text = "Ability already used this signal";
+            return;
+        }
+
+        switch (currentAbility)
+        {
+            case AbilityType.RevealEcho:
+                if (!isAwaitingInput || activeChallenge == null || activeChallenge.Targets.Count == 0)
+                {
+                    promptText.text = "Reveal Echo works during input";
+                    return;
+                }
+
+                abilityUsedThisSignal = true;
+                StartCoroutine(FlashNextRequiredTarget());
+                break;
+            case AbilityType.StabilizeSignal:
+                abilityUsedThisSignal = true;
+                inputDeadline += 1.6f;
+                promptText.text = "Signal stabilized: +1.6s input window";
+                break;
+            case AbilityType.PurgeNoise:
+                if (fakeTiles.Count == 0)
+                {
+                    promptText.text = "No noise to purge right now";
+                    return;
+                }
+
+                abilityUsedThisSignal = true;
+                for (var i = 0; i < fakeTiles.Count; i++)
+                {
+                    var image = cellButtons[fakeTiles[i]].GetComponent<Image>();
+                    if (image != null)
+                    {
+                        image.color = idleColor;
+                    }
+                }
+
+                fakeTiles.Clear();
+                promptText.text = "Noise purged";
+                break;
+        }
+    }
+
+    private IEnumerator FlashNextRequiredTarget()
+    {
+        var index = 0;
+        if (activeChallenge.Kind == PromptKind.Sequence)
+        {
+            index = Mathf.Clamp(inputSequence.Count, 0, activeChallenge.Targets.Count - 1);
+        }
+
+        var target = activeChallenge.Targets[index];
+        if (!IsValidCellIndex(target))
+        {
+            yield break;
+        }
+
+        var image = cellButtons[target].GetComponent<Image>();
+        if (image == null)
+        {
+            yield break;
+        }
+
+        var original = image.color;
+        image.color = new Color(0.93f, 0.92f, 0.4f, 1f);
+        yield return new WaitForSeconds(0.28f);
+        image.color = original;
+        promptText.text = "Reveal Echo used";
+    }
+
+    private void UnlockAbilitiesForDesignation(int designationNumber)
+    {
+        var unlockedNow = new List<AbilityType>();
+        if (designationNumber >= 4 && unlockedAbilities.Add(AbilityType.RevealEcho))
+        {
+            unlockedNow.Add(AbilityType.RevealEcho);
+            currentAbility = AbilityType.RevealEcho;
+        }
+
+        if (designationNumber >= 7 && unlockedAbilities.Add(AbilityType.StabilizeSignal))
+        {
+            unlockedNow.Add(AbilityType.StabilizeSignal);
+            currentAbility = AbilityType.StabilizeSignal;
+        }
+
+        if (designationNumber >= 9 && unlockedAbilities.Add(AbilityType.PurgeNoise))
+        {
+            unlockedNow.Add(AbilityType.PurgeNoise);
+            currentAbility = AbilityType.PurgeNoise;
+        }
+
+        UpdateAbilityButtonState();
+        if (unlockedNow.Count > 0)
+        {
+            promptText.text = $"Ability unlocked: {unlockedNow[unlockedNow.Count - 1]}";
+        }
+    }
+
+    private void UpdateAbilityButtonState()
+    {
+        if (currentAbility == AbilityType.None)
+        {
+            SetButtonLabel(abilityButton, "Ability");
+            abilityButton.interactable = true;
+            return;
+        }
+
+        SetButtonLabel(abilityButton, currentAbility.ToString());
+        abilityButton.interactable = true;
+    }
+
+    private int CalculateSignalScore(PromptChallenge challenge)
+    {
+        var complexity = 1;
+        if (challenge.Kind == PromptKind.Sequence)
+        {
+            complexity += challenge.Targets.Count;
+        }
+        else if (challenge.Kind == PromptKind.MultiSelect)
+        {
+            complexity += challenge.TargetSet.Count;
+        }
+        else if (challenge.Kind == PromptKind.Anomaly)
+        {
+            complexity += 2;
+        }
+
+        return 55 + complexity * 22 + combo * 9;
+    }
+
+    private IEnumerator ShowRoundResultFlash(bool success, int pointsEarned)
+    {
+        promptText.color = success
+            ? new Color(0.36f, 0.95f, 0.55f, 1f)
+            : new Color(1f, 0.42f, 0.42f, 1f);
+
+        promptText.text = success
+            ? $"+{pointsEarned} signal integrity"
+            : "Signal lost";
+
+        yield return new WaitForSeconds(0.4f);
+        promptText.color = promptDefaultColor;
     }
 
     private void SetCellsInteractable(bool isInteractable)
     {
         for (var i = 0; i < cellButtons.Count; i++)
         {
-            cellButtons[i].interactable = isInteractable;
+            if (cellButtons[i].gameObject.activeInHierarchy)
+            {
+                cellButtons[i].interactable = isInteractable;
+            }
         }
     }
 
@@ -272,9 +873,155 @@ public class GameScenePrototypeLoop : MonoBehaviour
             var image = cellButtons[i].GetComponent<Image>();
             if (image != null)
             {
-                image.color = new Color(0.09f, 0.2f, 0.3f, 0.95f);
+                image.color = idleColor;
             }
         }
+    }
+
+    private void ApplyColorMask(int activeCellCount)
+    {
+        var safeCount = Mathf.Min(activeCellCount, cellButtons.Count);
+        for (var i = 0; i < safeCount; i++)
+        {
+            var image = cellButtons[i].GetComponent<Image>();
+            if (image == null)
+            {
+                continue;
+            }
+
+            image.color = new Color(Random.Range(0.06f, 0.24f), Random.Range(0.08f, 0.3f), Random.Range(0.15f, 0.36f), 0.96f);
+        }
+    }
+
+    private void ApplyDrift(int activeCellCount, float maxOffset)
+    {
+        driftOriginalPositions.Clear();
+        var safeCount = Mathf.Min(activeCellCount, cellButtons.Count);
+        for (var i = 0; i < safeCount; i++)
+        {
+            var rect = cellButtons[i].transform as RectTransform;
+            if (rect == null)
+            {
+                continue;
+            }
+
+            driftOriginalPositions[rect] = rect.anchoredPosition;
+            rect.anchoredPosition += new Vector2(Random.Range(-maxOffset, maxOffset), Random.Range(-maxOffset, maxOffset));
+        }
+    }
+
+    private void ResetDrift()
+    {
+        foreach (var pair in driftOriginalPositions)
+        {
+            pair.Key.anchoredPosition = pair.Value;
+        }
+
+        driftOriginalPositions.Clear();
+    }
+
+    private void BuildFakeTiles(int activeCellCount, int fakeCount, IReadOnlyList<int> protectedTargets)
+    {
+        fakeTiles.Clear();
+        var safeCellCount = Mathf.Min(activeCellCount, cellButtons.Count);
+        if (safeCellCount <= 0)
+        {
+            return;
+        }
+
+        var protectedSet = new HashSet<int>(protectedTargets);
+        while (fakeTiles.Count < fakeCount && fakeTiles.Count < safeCellCount)
+        {
+            var candidate = Random.Range(0, safeCellCount);
+            if (protectedSet.Contains(candidate) || fakeTiles.Contains(candidate))
+            {
+                continue;
+            }
+
+            fakeTiles.Add(candidate);
+        }
+    }
+
+    private void HighlightTiles(IReadOnlyList<int> indices, Color color)
+    {
+        for (var i = 0; i < indices.Count; i++)
+        {
+            var index = indices[i];
+            if (!IsValidCellIndex(index))
+            {
+                continue;
+            }
+
+            var image = cellButtons[index].GetComponent<Image>();
+            if (image != null)
+            {
+                image.color = color;
+            }
+        }
+    }
+
+    private void ResetTargetTiles(IReadOnlyList<int> indices)
+    {
+        for (var i = 0; i < indices.Count; i++)
+        {
+            var index = indices[i];
+            if (!IsValidCellIndex(index))
+            {
+                continue;
+            }
+
+            var image = cellButtons[index].GetComponent<Image>();
+            if (image != null)
+            {
+                image.color = idleColor;
+            }
+        }
+    }
+
+    private static List<int> BuildUniqueIndices(int count, int maxExclusive)
+    {
+        maxExclusive = Mathf.Max(0, maxExclusive);
+        count = Mathf.Clamp(count, 0, maxExclusive);
+        var result = new List<int>(count);
+        while (result.Count < count)
+        {
+            var candidate = Random.Range(0, maxExclusive);
+            if (!result.Contains(candidate))
+            {
+                result.Add(candidate);
+            }
+        }
+
+        return result;
+    }
+
+    private bool IsValidCellIndex(int index)
+    {
+        return index >= 0 && index < cellButtons.Count && cellButtons[index] != null;
+    }
+
+    private void ShowRunSummary()
+    {
+        var accuracy = totalSignalsSeen == 0 ? 0f : (correctSignals / (float)totalSignalsSeen) * 100f;
+        SetPhase("Story mode complete");
+        promptText.color = promptDefaultColor;
+        promptText.text =
+            $"Designation chain complete\n" +
+            $"Correct: {correctSignals}/{totalSignalsSeen}\n" +
+            $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
+        scoreText.text = $"Final Score: {score}";
+    }
+
+    private void WireEndButtons()
+    {
+        abilityButton.onClick.RemoveAllListeners();
+        pauseButton.onClick.RemoveAllListeners();
+
+        SetButtonLabel(abilityButton, "Replay");
+        abilityButton.onClick.AddListener(() => SceneManager.LoadScene(GameSceneName));
+
+        SetButtonLabel(pauseButton, "Back To Menu");
+        pauseButton.onClick.AddListener(() => SceneManager.LoadScene("1_MenuScene"));
     }
 
     private void SetPhase(string value)
@@ -287,41 +1034,6 @@ public class GameScenePrototypeLoop : MonoBehaviour
         scoreText.text = $"Score: {score}    Combo: x{combo}";
     }
 
-    private void ShowRunSummary()
-    {
-        var accuracy = (correctRounds / (float)TotalRounds) * 100f;
-        SetPhase("Run complete");
-        promptText.color = promptDefaultColor;
-        promptText.text =
-            $"Correct: {correctRounds}/{TotalRounds}\n" +
-            $"Accuracy: {accuracy:0}%\n" +
-            $"Best Combo: x{bestCombo}";
-        scoreText.text = $"Final Score: {score}";
-    }
-
-    private void WireEndButtons()
-    {
-        if (abilityButton != null)
-        {
-            abilityButton.onClick.RemoveAllListeners();
-            SetButtonLabel(abilityButton, "Replay");
-            abilityButton.onClick.AddListener(() =>
-            {
-                SceneManager.LoadScene(GameSceneName);
-            });
-        }
-
-        if (pauseButton != null)
-        {
-            pauseButton.onClick.RemoveAllListeners();
-            SetButtonLabel(pauseButton, "Back To Menu");
-            pauseButton.onClick.AddListener(() =>
-            {
-                SceneManager.LoadScene("1_MenuScene");
-            });
-        }
-    }
-
     private static TMP_Text FindTextByName(string objectName)
     {
         var texts = FindObjectsByType<TMP_Text>(FindObjectsSortMode.None);
@@ -330,6 +1042,20 @@ public class GameScenePrototypeLoop : MonoBehaviour
             if (texts[i].gameObject.name == objectName)
             {
                 return texts[i];
+            }
+        }
+
+        return null;
+    }
+
+    private static RectTransform FindRectByName(string objectName)
+    {
+        var transforms = FindObjectsByType<RectTransform>(FindObjectsSortMode.None);
+        for (var i = 0; i < transforms.Length; i++)
+        {
+            if (transforms[i].gameObject.name == objectName)
+            {
+                return transforms[i];
             }
         }
 
@@ -350,27 +1076,24 @@ public class GameScenePrototypeLoop : MonoBehaviour
         return null;
     }
 
-    private static void SetButtonLabel(Button button, string label)
+    private void RefreshCellButtonsFromGridRoot()
     {
-        var labelText = button.GetComponentInChildren<TMP_Text>(true);
-        if (labelText != null)
+        if (gridRoot == null)
         {
-            labelText.text = label;
+            return;
         }
-    }
 
-    private IEnumerator ShowRoundResultFlash(bool success, int pointsEarned)
-    {
-        promptText.color = success
-            ? new Color(0.36f, 0.95f, 0.55f, 1f)
-            : new Color(1f, 0.42f, 0.42f, 1f);
+        cellButtons.Clear();
+        var buttons = gridRoot.GetComponentsInChildren<Button>(true);
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            if (buttons[i].gameObject.name.StartsWith("Cell_"))
+            {
+                cellButtons.Add(buttons[i]);
+            }
+        }
 
-        promptText.text = success
-            ? $"+{pointsEarned} signal integrity"
-            : "Signal lost";
-
-        yield return new WaitForSeconds(0.4f);
-        promptText.color = promptDefaultColor;
+        cellButtons.Sort((a, b) => ExtractCellNumber(a.name).CompareTo(ExtractCellNumber(b.name)));
     }
 
     private static int ExtractCellNumber(string buttonName)
@@ -382,5 +1105,103 @@ public class GameScenePrototypeLoop : MonoBehaviour
         }
 
         return int.TryParse(parts[1], out var number) ? number : int.MaxValue;
+    }
+
+    private static void SetButtonLabel(Button button, string label)
+    {
+        var labelText = button.GetComponentInChildren<TMP_Text>(true);
+        if (labelText != null)
+        {
+            labelText.text = label;
+        }
+    }
+
+    private enum PromptKind
+    {
+        Single = 0,
+        Sequence = 1,
+        Anomaly = 2,
+        MultiSelect = 3
+    }
+
+    private enum TapFeedbackState
+    {
+        CorrectProgress = 0,
+        CorrectCompleted = 1,
+        Incorrect = 2
+    }
+
+    private enum AbilityType
+    {
+        None = 0,
+        RevealEcho = 1,
+        StabilizeSignal = 2,
+        PurgeNoise = 3
+    }
+
+    private class PromptChallenge
+    {
+        public PromptKind Kind;
+        public List<int> Targets = new List<int>();
+        public HashSet<int> TargetSet = new HashSet<int>();
+        public string PromptText = string.Empty;
+        public string InputPromptText = string.Empty;
+    }
+
+    private class DesignationConfig
+    {
+        public readonly int DesignationNumber;
+        public readonly string DisplayName;
+        public readonly int Rows;
+        public readonly int Columns;
+        public readonly int SignalCount;
+        public readonly float RevealSeconds;
+        public readonly bool AllowSequence;
+        public readonly bool AllowAnomaly;
+        public readonly bool AllowMultiSelect;
+        public readonly bool MixedPrompts;
+        public readonly bool EnableFakeTiles;
+        public readonly bool EnableDrift;
+        public readonly bool EnableColorMask;
+        public readonly bool EnableFlicker;
+        public readonly int BaseSequenceLength;
+        public readonly int FakeTileCount;
+        public readonly bool AllowSingle;
+
+        public DesignationConfig(
+            int designationNumber,
+            string displayName,
+            int rows,
+            int columns,
+            int signalCount,
+            float revealSeconds,
+            bool allowSequence,
+            bool allowAnomaly,
+            bool allowMultiSelect,
+            bool mixedPrompts,
+            bool enableFakeTiles,
+            bool enableDrift,
+            bool enableColorMask,
+            bool enableFlicker,
+            int baseSequenceLength)
+        {
+            DesignationNumber = designationNumber;
+            DisplayName = displayName;
+            Rows = rows;
+            Columns = columns;
+            SignalCount = signalCount;
+            RevealSeconds = revealSeconds;
+            AllowSingle = true;
+            AllowSequence = allowSequence;
+            AllowAnomaly = allowAnomaly;
+            AllowMultiSelect = allowMultiSelect;
+            MixedPrompts = mixedPrompts;
+            EnableFakeTiles = enableFakeTiles;
+            EnableDrift = enableDrift;
+            EnableColorMask = enableColorMask;
+            EnableFlicker = enableFlicker;
+            BaseSequenceLength = baseSequenceLength;
+            FakeTileCount = designationNumber >= 12 ? 3 : (designationNumber >= 10 ? 2 : 1);
+        }
     }
 }
