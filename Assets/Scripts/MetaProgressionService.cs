@@ -11,7 +11,8 @@ public static class MetaProgressionService
     {
         { "RevealEcho", 2 },
         { "StabilizeSignal", 4 },
-        { "PurgeNoise", 6 }
+        { "PurgeNoise", 6 },
+        { "FreezeDrift", 5 }
     };
 
     [Serializable]

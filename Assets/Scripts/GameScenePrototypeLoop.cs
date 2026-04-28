@@ -26,7 +26,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private Button revealEchoButton;
     private Button stabilizeSignalButton;
     private Button purgeNoiseButton;
-    private Button pauseButton;
+    private Button freezeDriftButton;
     private RectTransform gridRoot;
     private GridLayoutGroup gridLayout;
 
@@ -34,7 +34,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private bool runCompleted;
     private bool inputWasCorrect;
     private readonly HashSet<AbilityType> usedAbilitiesThisSignal = new HashSet<AbilityType>();
-    private bool stabilizeNextSignal;
+    private bool freezeDriftNextSignal;
     private bool isInputTimeLimited;
     private bool awaitingDesignationChoice;
     private bool retryCurrentDesignationRequested;
@@ -95,7 +95,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     {
         if (!BindSceneUi())
         {
-            Debug.LogError("Game scene UI not found. Expected PhaseText, PromptText, ScoreText, GridRoot, ability buttons and PauseButton.");
+            Debug.LogError("Game scene UI not found. Expected PhaseText, PromptText, ScoreText, GridRoot, ability buttons and FreezeDriftButton(PauseButton).");
             return;
         }
 
@@ -148,8 +148,6 @@ public class GameScenePrototypeLoop : MonoBehaviour
             for (var signal = 1; signal <= config.SignalCount; signal++)
             {
                 totalSignalsSeen += 1;
-                stabilizeNextSignal = false;
-
                 activeChallenge = BuildChallenge(config, signal);
                 SetPhase($"Designation {config.DesignationNumber} - Signal {signal}/{config.SignalCount}");
                 promptText.text = activeChallenge.PromptText;
@@ -275,13 +273,14 @@ public class GameScenePrototypeLoop : MonoBehaviour
         revealEchoButton.onClick.RemoveAllListeners();
         stabilizeSignalButton.onClick.RemoveAllListeners();
         purgeNoiseButton.onClick.RemoveAllListeners();
-        pauseButton.onClick.RemoveAllListeners();
+        freezeDriftButton.onClick.RemoveAllListeners();
+        SetAbilityButtonsVisible(true, false, false, true);
         SetButtonLabel(revealEchoButton, "Retry Designation");
         SetButtonLabel(stabilizeSignalButton, "Stabilize Signal");
         SetButtonLabel(purgeNoiseButton, "Purge Noise");
         stabilizeSignalButton.interactable = false;
         purgeNoiseButton.interactable = false;
-        SetButtonLabel(pauseButton, "Back To Menu");
+        SetButtonLabel(freezeDriftButton, "Back To Menu");
 
         revealEchoButton.onClick.AddListener(() =>
         {
@@ -289,7 +288,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
             awaitingDesignationChoice = false;
         });
 
-        pauseButton.onClick.AddListener(() =>
+        freezeDriftButton.onClick.AddListener(() =>
         {
             exitToMenuRequested = true;
             awaitingDesignationChoice = false;
@@ -315,7 +314,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
         phaseText = FindTextByName("PhaseText");
         promptText = FindTextByName("PromptText");
         scoreText = FindTextByName("ScoreText");
-        pauseButton = FindButtonByName("PauseButton");
+        freezeDriftButton = FindButtonByName("PauseButton");
         gridRoot = FindRectByName("GridRoot");
         if (gridRoot != null)
         {
@@ -342,7 +341,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
             && revealEchoButton != null
             && stabilizeSignalButton != null
             && purgeNoiseButton != null
-            && pauseButton != null
+            && freezeDriftButton != null
             && gridRoot != null
             && cellButtons.Count > 0;
     }
@@ -553,20 +552,20 @@ public class GameScenePrototypeLoop : MonoBehaviour
         fakeTiles.Clear();
         var activeCellCount = Mathf.Min(config.Rows * config.Columns, cellButtons.Count);
 
-        var stabilizeCurrentSignal = stabilizeNextSignal;
-        stabilizeNextSignal = false;
+        var freezeDriftForThisSignal = freezeDriftNextSignal;
+        freezeDriftNextSignal = false;
 
-        if (config.EnableColorMask && !stabilizeCurrentSignal)
+        if (config.EnableColorMask)
         {
             ApplyColorMask(activeCellCount);
         }
 
-        if (config.EnableDrift && !stabilizeCurrentSignal)
+        if (config.EnableDrift && !freezeDriftForThisSignal)
         {
             ApplyDrift(activeCellCount, 4f + config.DesignationNumber);
         }
 
-        if (config.EnableFakeTiles && !stabilizeCurrentSignal)
+        if (config.EnableFakeTiles)
         {
             BuildFakeTiles(activeCellCount, config.FakeTileCount, challenge.Targets);
             HighlightTiles(fakeTiles, fakeSignalColor);
@@ -574,7 +573,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
         if (challenge.Kind == PromptKind.Sequence)
         {
-            yield return StartCoroutine(RevealSequenceOrdered(config, challenge, stabilizeCurrentSignal));
+            yield return StartCoroutine(RevealSequenceOrdered(config, challenge));
         }
         else if (challenge.Kind == PromptKind.Anomaly)
         {
@@ -584,7 +583,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
         {
             HighlightTiles(challenge.Targets, activeSignalColor);
 
-            if (config.EnableFlicker && !stabilizeCurrentSignal)
+            if (config.EnableFlicker)
             {
                 yield return StartCoroutine(FlickerWithDesync(config.RevealSeconds, challenge.Targets));
             }
@@ -598,7 +597,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
         ResetDrift();
     }
 
-    private IEnumerator RevealSequenceOrdered(DesignationConfig config, PromptChallenge challenge, bool stabilizeCurrentSignal)
+    private IEnumerator RevealSequenceOrdered(DesignationConfig config, PromptChallenge challenge)
     {
         var stepDuration = Mathf.Clamp(config.RevealSeconds / Mathf.Max(1, challenge.Targets.Count), 0.2f, 0.7f);
         for (var i = 0; i < challenge.Targets.Count; i++)
@@ -616,7 +615,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 continue;
             }
 
-            if (config.EnableFlicker && !stabilizeCurrentSignal)
+            if (config.EnableFlicker)
             {
                 var end = Time.time + stepDuration;
                 while (Time.time < end)
@@ -814,26 +813,17 @@ public class GameScenePrototypeLoop : MonoBehaviour
         revealEchoButton.onClick.RemoveAllListeners();
         stabilizeSignalButton.onClick.RemoveAllListeners();
         purgeNoiseButton.onClick.RemoveAllListeners();
-        pauseButton.onClick.RemoveAllListeners();
+        freezeDriftButton.onClick.RemoveAllListeners();
 
         revealEchoButton.onClick.AddListener(() => HandleAbilityPressed(AbilityType.RevealEcho));
         stabilizeSignalButton.onClick.AddListener(() => HandleAbilityPressed(AbilityType.StabilizeSignal));
         purgeNoiseButton.onClick.AddListener(() => HandleAbilityPressed(AbilityType.PurgeNoise));
-        pauseButton.onClick.AddListener(() =>
-        {
-            if (!runCompleted)
-            {
-                promptText.text = "Pause placeholder: coming soon";
-                return;
-            }
-
-            SceneManager.LoadScene("1_MenuScene");
-        });
+        freezeDriftButton.onClick.AddListener(() => HandleAbilityPressed(AbilityType.FreezeDrift));
 
         SetButtonLabel(revealEchoButton, "Reveal Echo");
         SetButtonLabel(stabilizeSignalButton, "Stabilize Signal");
         SetButtonLabel(purgeNoiseButton, "Purge Noise");
-        SetButtonLabel(pauseButton, "Pause");
+        SetButtonLabel(freezeDriftButton, "Freeze Drift");
         UpdateAbilityButtonState();
     }
 
@@ -894,6 +884,11 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 fakeTiles.Clear();
                 promptText.text = "Noise purged";
                 break;
+            case AbilityType.FreezeDrift:
+                usedAbilitiesThisSignal.Add(selectedAbility);
+                freezeDriftNextSignal = true;
+                promptText.text = "Freeze Drift armed for next signal";
+                break;
         }
 
         UpdateAbilityButtonState();
@@ -944,15 +939,17 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private void UpdateAbilityButtonState()
     {
-        revealEchoButton.interactable =
-            IsAbilityUnlocked(AbilityType.RevealEcho) &&
-            !usedAbilitiesThisSignal.Contains(AbilityType.RevealEcho);
-        stabilizeSignalButton.interactable =
-            IsAbilityUnlocked(AbilityType.StabilizeSignal) &&
-            !usedAbilitiesThisSignal.Contains(AbilityType.StabilizeSignal);
-        purgeNoiseButton.interactable =
-            IsAbilityUnlocked(AbilityType.PurgeNoise) &&
-            !usedAbilitiesThisSignal.Contains(AbilityType.PurgeNoise);
+        var revealUnlocked = IsAbilityUnlocked(AbilityType.RevealEcho);
+        var stabilizeUnlocked = IsAbilityUnlocked(AbilityType.StabilizeSignal);
+        var purgeUnlocked = IsAbilityUnlocked(AbilityType.PurgeNoise);
+        var freezeUnlocked = IsAbilityUnlocked(AbilityType.FreezeDrift);
+
+        SetAbilityButtonsVisible(revealUnlocked, stabilizeUnlocked, purgeUnlocked, freezeUnlocked);
+
+        revealEchoButton.interactable = revealUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.RevealEcho);
+        stabilizeSignalButton.interactable = stabilizeUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.StabilizeSignal);
+        purgeNoiseButton.interactable = purgeUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.PurgeNoise);
+        freezeDriftButton.interactable = freezeUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.FreezeDrift);
     }
 
     private int CalculateSignalScore(PromptChallenge challenge)
@@ -1169,17 +1166,27 @@ public class GameScenePrototypeLoop : MonoBehaviour
         revealEchoButton.onClick.RemoveAllListeners();
         stabilizeSignalButton.onClick.RemoveAllListeners();
         purgeNoiseButton.onClick.RemoveAllListeners();
-        pauseButton.onClick.RemoveAllListeners();
+        freezeDriftButton.onClick.RemoveAllListeners();
+        SetAbilityButtonsVisible(true, false, false, true);
 
         SetButtonLabel(revealEchoButton, "Replay");
         revealEchoButton.onClick.AddListener(() => SceneManager.LoadScene(GameSceneName));
         SetButtonLabel(stabilizeSignalButton, "Stabilize Signal");
         SetButtonLabel(purgeNoiseButton, "Purge Noise");
+        SetButtonLabel(freezeDriftButton, "Back To Menu");
         stabilizeSignalButton.interactable = false;
         purgeNoiseButton.interactable = false;
+        freezeDriftButton.interactable = true;
+        freezeDriftButton.onClick.AddListener(() => SceneManager.LoadScene("1_MenuScene"));
 
-        SetButtonLabel(pauseButton, "Back To Menu");
-        pauseButton.onClick.AddListener(() => SceneManager.LoadScene("1_MenuScene"));
+    }
+
+    private void SetAbilityButtonsVisible(bool revealVisible, bool stabilizeVisible, bool purgeVisible, bool freezeVisible)
+    {
+        revealEchoButton.gameObject.SetActive(revealVisible);
+        stabilizeSignalButton.gameObject.SetActive(stabilizeVisible);
+        purgeNoiseButton.gameObject.SetActive(purgeVisible);
+        freezeDriftButton.gameObject.SetActive(freezeVisible);
     }
 
     private void SetPhase(string value)
@@ -1289,6 +1296,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 return "StabilizeSignal";
             case AbilityType.PurgeNoise:
                 return "PurgeNoise";
+            case AbilityType.FreezeDrift:
+                return "FreezeDrift";
             default:
                 return string.Empty;
         }
@@ -1304,6 +1313,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 return "Stabilize Signal";
             case "PurgeNoise":
                 return "Purge Noise";
+            case "FreezeDrift":
+                return "Freeze Drift";
             default:
                 return "Ability";
         }
@@ -1329,7 +1340,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
         None = 0,
         RevealEcho = 1,
         StabilizeSignal = 2,
-        PurgeNoise = 3
+        PurgeNoise = 3,
+        FreezeDrift = 4
     }
 
     private class PromptChallenge
