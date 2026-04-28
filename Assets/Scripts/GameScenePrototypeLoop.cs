@@ -23,7 +23,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private TMP_Text phaseText;
     private TMP_Text promptText;
     private TMP_Text scoreText;
-    private Button abilityButton;
+    private Button revealEchoButton;
+    private Button stabilizeSignalButton;
+    private Button purgeNoiseButton;
     private Button pauseButton;
     private RectTransform gridRoot;
     private GridLayoutGroup gridLayout;
@@ -31,7 +33,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private bool isAwaitingInput;
     private bool runCompleted;
     private bool inputWasCorrect;
-    private bool abilityUsedThisSignal;
+    private readonly HashSet<AbilityType> usedAbilitiesThisSignal = new HashSet<AbilityType>();
     private bool stabilizeNextSignal;
     private bool isInputTimeLimited;
     private bool awaitingDesignationChoice;
@@ -50,7 +52,6 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private Color promptDefaultColor;
     private PromptChallenge activeChallenge;
-    private AbilityType currentAbility;
 
     private readonly Color idleColor = new Color(0.09f, 0.2f, 0.3f, 0.95f);
     private readonly Color activeSignalColor = new Color(0.2f, 0.66f, 0.88f, 1f);
@@ -94,7 +95,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     {
         if (!BindSceneUi())
         {
-            Debug.LogError("Game scene UI not found. Expected PhaseText, PromptText, ScoreText, GridRoot, AbilityButton, PauseButton.");
+            Debug.LogError("Game scene UI not found. Expected PhaseText, PromptText, ScoreText, GridRoot, ability buttons and PauseButton.");
             return;
         }
 
@@ -136,6 +137,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
         {
             var config = StoryDesignations[designationIndex];
             combo = 0;
+            usedAbilitiesThisSignal.Clear();
+            UpdateAbilityButtonState();
             ConfigureGrid(config.Rows, config.Columns);
 
             SetPhase($"Designation {config.DesignationNumber}: {config.DisplayName}");
@@ -145,7 +148,6 @@ public class GameScenePrototypeLoop : MonoBehaviour
             for (var signal = 1; signal <= config.SignalCount; signal++)
             {
                 totalSignalsSeen += 1;
-                abilityUsedThisSignal = false;
                 stabilizeNextSignal = false;
 
                 activeChallenge = BuildChallenge(config, signal);
@@ -270,12 +272,18 @@ public class GameScenePrototypeLoop : MonoBehaviour
             $"Earn {xpRemaining} more XP.\n" +
             "Retry this designation or return to menu.";
 
-        abilityButton.onClick.RemoveAllListeners();
+        revealEchoButton.onClick.RemoveAllListeners();
+        stabilizeSignalButton.onClick.RemoveAllListeners();
+        purgeNoiseButton.onClick.RemoveAllListeners();
         pauseButton.onClick.RemoveAllListeners();
-        SetButtonLabel(abilityButton, "Retry Designation");
+        SetButtonLabel(revealEchoButton, "Retry Designation");
+        SetButtonLabel(stabilizeSignalButton, "Stabilize Signal");
+        SetButtonLabel(purgeNoiseButton, "Purge Noise");
+        stabilizeSignalButton.interactable = false;
+        purgeNoiseButton.interactable = false;
         SetButtonLabel(pauseButton, "Back To Menu");
 
-        abilityButton.onClick.AddListener(() =>
+        revealEchoButton.onClick.AddListener(() =>
         {
             retryCurrentDesignationRequested = true;
             awaitingDesignationChoice = false;
@@ -307,13 +315,16 @@ public class GameScenePrototypeLoop : MonoBehaviour
         phaseText = FindTextByName("PhaseText");
         promptText = FindTextByName("PromptText");
         scoreText = FindTextByName("ScoreText");
-        abilityButton = FindButtonByName("AbilityButton");
         pauseButton = FindButtonByName("PauseButton");
         gridRoot = FindRectByName("GridRoot");
         if (gridRoot != null)
         {
             gridLayout = gridRoot.GetComponent<GridLayoutGroup>();
         }
+        EnsureAbilityButtons();
+        revealEchoButton = FindButtonByName("RevealEchoButton");
+        stabilizeSignalButton = FindButtonByName("StabilizeSignalButton");
+        purgeNoiseButton = FindButtonByName("PurgeNoiseButton");
 
         var allButtons = FindObjectsByType<Button>(FindObjectsSortMode.None);
         for (var i = 0; i < allButtons.Length; i++)
@@ -328,10 +339,52 @@ public class GameScenePrototypeLoop : MonoBehaviour
         return phaseText != null
             && promptText != null
             && scoreText != null
-            && abilityButton != null
+            && revealEchoButton != null
+            && stabilizeSignalButton != null
+            && purgeNoiseButton != null
             && pauseButton != null
             && gridRoot != null
             && cellButtons.Count > 0;
+    }
+
+    private void EnsureAbilityButtons()
+    {
+        var template = FindButtonByName("RevealEchoButton");
+        if (template == null)
+        {
+            template = FindButtonByName("AbilityButton");
+            if (template != null)
+            {
+                template.gameObject.name = "RevealEchoButton";
+            }
+        }
+
+        if (template == null)
+        {
+            return;
+        }
+
+        SetButtonLabel(template, "Reveal Echo");
+        EnsureAbilityButtonFromTemplate(template, "StabilizeSignalButton", "Stabilize Signal");
+        EnsureAbilityButtonFromTemplate(template, "PurgeNoiseButton", "Purge Noise");
+    }
+
+    private static void EnsureAbilityButtonFromTemplate(Button template, string buttonName, string label)
+    {
+        var existing = FindButtonByName(buttonName);
+        if (existing != null)
+        {
+            SetButtonLabel(existing, label);
+            return;
+        }
+
+        var clone = Instantiate(template.gameObject, template.transform.parent);
+        clone.name = buttonName;
+        var cloneButton = clone.GetComponent<Button>();
+        if (cloneButton != null)
+        {
+            SetButtonLabel(cloneButton, label);
+        }
     }
 
     private bool EnsureCellPoolSize(int requiredCount)
@@ -758,10 +811,14 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private void WireUtilityButtons()
     {
-        abilityButton.onClick.RemoveAllListeners();
+        revealEchoButton.onClick.RemoveAllListeners();
+        stabilizeSignalButton.onClick.RemoveAllListeners();
+        purgeNoiseButton.onClick.RemoveAllListeners();
         pauseButton.onClick.RemoveAllListeners();
 
-        abilityButton.onClick.AddListener(HandleAbilityPressed);
+        revealEchoButton.onClick.AddListener(() => HandleAbilityPressed(AbilityType.RevealEcho));
+        stabilizeSignalButton.onClick.AddListener(() => HandleAbilityPressed(AbilityType.StabilizeSignal));
+        purgeNoiseButton.onClick.AddListener(() => HandleAbilityPressed(AbilityType.PurgeNoise));
         pauseButton.onClick.AddListener(() =>
         {
             if (!runCompleted)
@@ -773,11 +830,14 @@ public class GameScenePrototypeLoop : MonoBehaviour
             SceneManager.LoadScene("1_MenuScene");
         });
 
+        SetButtonLabel(revealEchoButton, "Reveal Echo");
+        SetButtonLabel(stabilizeSignalButton, "Stabilize Signal");
+        SetButtonLabel(purgeNoiseButton, "Purge Noise");
         SetButtonLabel(pauseButton, "Pause");
         UpdateAbilityButtonState();
     }
 
-    private void HandleAbilityPressed()
+    private void HandleAbilityPressed(AbilityType selectedAbility)
     {
         if (runCompleted)
         {
@@ -785,19 +845,19 @@ public class GameScenePrototypeLoop : MonoBehaviour
             return;
         }
 
-        if (currentAbility == AbilityType.None)
+        if (!IsAbilityUnlocked(selectedAbility))
         {
-            promptText.text = "No abilities unlocked yet";
+            promptText.text = $"{FormatAbilityName(GetAbilityId(selectedAbility))} is locked";
             return;
         }
 
-        if (abilityUsedThisSignal)
+        if (usedAbilitiesThisSignal.Contains(selectedAbility))
         {
-            promptText.text = "Ability already used this signal";
+            promptText.text = $"{FormatAbilityName(GetAbilityId(selectedAbility))} already used this round";
             return;
         }
 
-        switch (currentAbility)
+        switch (selectedAbility)
         {
             case AbilityType.RevealEcho:
                 if (!isAwaitingInput || activeChallenge == null || activeChallenge.Targets.Count == 0)
@@ -806,11 +866,11 @@ public class GameScenePrototypeLoop : MonoBehaviour
                     return;
                 }
 
-                abilityUsedThisSignal = true;
+                usedAbilitiesThisSignal.Add(selectedAbility);
                 StartCoroutine(FlashNextRequiredTarget());
                 break;
             case AbilityType.StabilizeSignal:
-                abilityUsedThisSignal = true;
+                usedAbilitiesThisSignal.Add(selectedAbility);
                 inputDeadline += 1.6f;
                 promptText.text = "Signal stabilized: +1.6s input window";
                 break;
@@ -821,7 +881,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
                     return;
                 }
 
-                abilityUsedThisSignal = true;
+                usedAbilitiesThisSignal.Add(selectedAbility);
                 for (var i = 0; i < fakeTiles.Count; i++)
                 {
                     var image = cellButtons[fakeTiles[i]].GetComponent<Image>();
@@ -835,6 +895,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 promptText.text = "Noise purged";
                 break;
         }
+
+        UpdateAbilityButtonState();
     }
 
     private IEnumerator FlashNextRequiredTarget()
@@ -877,21 +939,20 @@ public class GameScenePrototypeLoop : MonoBehaviour
             unlockedAbilities.Add(abilityId);
         }
 
-        currentAbility = ResolveDefaultAbility();
         UpdateAbilityButtonState();
     }
 
     private void UpdateAbilityButtonState()
     {
-        if (currentAbility == AbilityType.None)
-        {
-            SetButtonLabel(abilityButton, "Ability");
-            abilityButton.interactable = true;
-            return;
-        }
-
-        SetButtonLabel(abilityButton, FormatAbilityName(GetAbilityId(currentAbility)));
-        abilityButton.interactable = true;
+        revealEchoButton.interactable =
+            IsAbilityUnlocked(AbilityType.RevealEcho) &&
+            !usedAbilitiesThisSignal.Contains(AbilityType.RevealEcho);
+        stabilizeSignalButton.interactable =
+            IsAbilityUnlocked(AbilityType.StabilizeSignal) &&
+            !usedAbilitiesThisSignal.Contains(AbilityType.StabilizeSignal);
+        purgeNoiseButton.interactable =
+            IsAbilityUnlocked(AbilityType.PurgeNoise) &&
+            !usedAbilitiesThisSignal.Contains(AbilityType.PurgeNoise);
     }
 
     private int CalculateSignalScore(PromptChallenge challenge)
@@ -1105,11 +1166,17 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private void WireEndButtons()
     {
-        abilityButton.onClick.RemoveAllListeners();
+        revealEchoButton.onClick.RemoveAllListeners();
+        stabilizeSignalButton.onClick.RemoveAllListeners();
+        purgeNoiseButton.onClick.RemoveAllListeners();
         pauseButton.onClick.RemoveAllListeners();
 
-        SetButtonLabel(abilityButton, "Replay");
-        abilityButton.onClick.AddListener(() => SceneManager.LoadScene(GameSceneName));
+        SetButtonLabel(revealEchoButton, "Replay");
+        revealEchoButton.onClick.AddListener(() => SceneManager.LoadScene(GameSceneName));
+        SetButtonLabel(stabilizeSignalButton, "Stabilize Signal");
+        SetButtonLabel(purgeNoiseButton, "Purge Noise");
+        stabilizeSignalButton.interactable = false;
+        purgeNoiseButton.interactable = false;
 
         SetButtonLabel(pauseButton, "Back To Menu");
         pauseButton.onClick.AddListener(() => SceneManager.LoadScene("1_MenuScene"));
@@ -1205,26 +1272,6 @@ public class GameScenePrototypeLoop : MonoBehaviour
         {
             labelText.text = label;
         }
-    }
-
-    private AbilityType ResolveDefaultAbility()
-    {
-        if (IsAbilityUnlocked(AbilityType.PurgeNoise))
-        {
-            return AbilityType.PurgeNoise;
-        }
-
-        if (IsAbilityUnlocked(AbilityType.StabilizeSignal))
-        {
-            return AbilityType.StabilizeSignal;
-        }
-
-        if (IsAbilityUnlocked(AbilityType.RevealEcho))
-        {
-            return AbilityType.RevealEcho;
-        }
-
-        return AbilityType.None;
     }
 
     private bool IsAbilityUnlocked(AbilityType abilityType)
