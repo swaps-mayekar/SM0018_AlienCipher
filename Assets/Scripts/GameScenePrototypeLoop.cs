@@ -51,6 +51,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private int playerLevel;
     private int playerXp;
     private int nextLevelXp;
+    private int currentDesignationStars;
 
     private Color promptDefaultColor;
     private PromptChallenge activeChallenge;
@@ -134,7 +135,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
         SetCellsInteractable(false);
         ResetCellVisuals();
 
-        var designationIndex = Mathf.Clamp(playerLevel - 1, 0, StoryDesignations.Length - 1);
+        var unlockedDesignation = MetaProgressionService.GetNextUnlockedDesignation(StoryDesignations.Length);
+        var designationIndex = Mathf.Clamp(unlockedDesignation - 1, 0, StoryDesignations.Length - 1);
         while (designationIndex < StoryDesignations.Length)
         {
             var config = StoryDesignations[designationIndex];
@@ -142,6 +144,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
             usedAbilitiesThisSignal.Clear();
             UpdateAbilityButtonState();
             ConfigureGrid(config.Rows, config.Columns);
+            var designationXpEarned = 0;
+            var designationXpAvailable = 0;
 
             SetPhase($"Designation {config.DesignationNumber}: {config.DisplayName}");
             promptText.text = $"Signals: {config.SignalCount}    Reveal: {config.RevealSeconds:0.0}s";
@@ -189,6 +193,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
                 var pointsEarned = 0;
                 var xpEarned = 0;
+                var signalMaxXp = CalculateSignalXp(activeChallenge) + GetMaxSpeedXpBonus(isInputTimeLimited);
+                designationXpAvailable += signalMaxXp;
                 if (inputWasCorrect)
                 {
                     correctSignals += 1;
@@ -203,6 +209,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
                     xpEarned = CalculateSignalXp(activeChallenge);
                     xpEarned += CalculateSpeedXpBonus(responseSeconds, currentInputWindowDuration, isInputTimeLimited);
                     var progressionDelta = MetaProgressionService.AddXp(xpEarned);
+                    designationXpEarned += xpEarned;
                     LoadPersistentProgress();
                     if (progressionDelta.LeveledUp)
                     {
@@ -229,24 +236,31 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 yield return new WaitForSeconds(0.25f);
             }
 
+            currentDesignationStars = CalculateStars(designationXpEarned, designationXpAvailable);
+            var savedStars = MetaProgressionService.GetDesignationStars(config.DesignationNumber);
+            if (currentDesignationStars > savedStars)
+            {
+                MetaProgressionService.SetDesignationStars(config.DesignationNumber, currentDesignationStars);
+                savedStars = currentDesignationStars;
+            }
+
             if (designationIndex >= StoryDesignations.Length - 1)
             {
                 designationIndex += 1;
                 continue;
             }
 
-            LoadPersistentProgress();
             var nextDesignation = config.DesignationNumber + 1;
-            if (playerLevel >= nextDesignation)
+            if (savedStars >= 3)
             {
                 designationIndex += 1;
                 SetPhase($"Designation {config.DesignationNumber} complete");
-                promptText.text = $"Designation {nextDesignation} unlocked";
+                promptText.text = $"Stars: {BuildStars(savedStars)}  |  Designation {nextDesignation} unlocked";
                 yield return new WaitForSeconds(0.7f);
                 continue;
             }
 
-            yield return StartCoroutine(WaitForDesignationGateChoice(config.DesignationNumber, nextDesignation));
+            yield return StartCoroutine(WaitForDesignationGateChoice(config.DesignationNumber, nextDesignation, savedStars));
             if (exitToMenuRequested)
             {
                 SceneManager.LoadScene("1_MenuScene");
@@ -260,18 +274,17 @@ public class GameScenePrototypeLoop : MonoBehaviour
         WireEndButtons();
     }
 
-    private IEnumerator WaitForDesignationGateChoice(int currentDesignation, int nextDesignation)
+    private IEnumerator WaitForDesignationGateChoice(int currentDesignation, int nextDesignation, int starsEarned)
     {
         SetCellsInteractable(false);
         awaitingDesignationChoice = true;
         retryCurrentDesignationRequested = false;
         exitToMenuRequested = false;
 
-        var xpRemaining = Mathf.Max(0, nextLevelXp - playerXp);
         SetPhase($"Designation {nextDesignation} locked");
         promptText.text =
-            $"Need Level {nextDesignation} to continue.\n" +
-            $"Earn {xpRemaining} more XP.\n" +
+            $"Stars this designation: {BuildStars(starsEarned)}\n" +
+            "Need 3 stars to continue.\n" +
             "Retry this designation or return to menu.";
 
         revealEchoButton.onClick.RemoveAllListeners();
@@ -1046,6 +1059,43 @@ public class GameScenePrototypeLoop : MonoBehaviour
         return 0;
     }
 
+    private static int GetMaxSpeedXpBonus(bool isTimeLimited)
+    {
+        return isTimeLimited ? 12 : 8;
+    }
+
+    private static int CalculateStars(int earnedXp, int availableXp)
+    {
+        if (availableXp <= 0)
+        {
+            return 0;
+        }
+
+        var ratio = earnedXp / (float)availableXp;
+        if (ratio >= 0.9f)
+        {
+            return 3;
+        }
+
+        if (ratio >= 0.65f)
+        {
+            return 2;
+        }
+
+        if (ratio >= 0.35f)
+        {
+            return 1;
+        }
+
+        return 0;
+    }
+
+    private static string BuildStars(int stars)
+    {
+        var safeStars = Mathf.Clamp(stars, 0, 3);
+        return new string('★', safeStars) + new string('☆', 3 - safeStars);
+    }
+
     private void SetCellsInteractable(bool isInteractable)
     {
         for (var i = 0; i < cellButtons.Count; i++)
@@ -1199,8 +1249,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
         promptText.text =
             $"Designation chain complete\n" +
             $"Correct: {correctSignals}/{totalSignalsSeen}\n" +
-            $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
-        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}   XP {playerXp}/{nextLevelXp}";
+            $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}\n" +
+            $"Stars: {BuildStars(currentDesignationStars)}";
+        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
     }
 
     private void WireEndButtons()

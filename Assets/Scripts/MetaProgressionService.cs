@@ -21,6 +21,7 @@ public static class MetaProgressionService
         public int xp;
         public int level;
         public List<string> unlockedAbilities = new List<string>();
+        public List<int> designationStars = new List<int>();
     }
 
     public sealed class ProgressData
@@ -81,6 +82,46 @@ public static class MetaProgressionService
         return model.unlockedAbilities.Contains(abilityId);
     }
 
+    public static int GetDesignationStars(int designationNumber)
+    {
+        var model = LoadModel();
+        return GetDesignationStarsFromModel(model, designationNumber);
+    }
+
+    public static void SetDesignationStars(int designationNumber, int stars)
+    {
+        var model = LoadModel();
+        var safeDesignation = Mathf.Max(1, designationNumber);
+        var safeStars = Mathf.Clamp(stars, 0, 3);
+        EnsureDesignationStarCapacity(model, safeDesignation);
+
+        var index = safeDesignation - 1;
+        model.designationStars[index] = Mathf.Max(model.designationStars[index], safeStars);
+        PersistModel(model);
+    }
+
+    public static int GetNextUnlockedDesignation(int totalDesignations)
+    {
+        var safeTotal = Mathf.Max(1, totalDesignations);
+        var model = LoadModel();
+
+        for (var designation = 1; designation <= safeTotal; designation++)
+        {
+            if (designation == 1)
+            {
+                continue;
+            }
+
+            var prevStars = GetDesignationStarsFromModel(model, designation - 1);
+            if (prevStars < 3)
+            {
+                return designation;
+            }
+        }
+
+        return safeTotal;
+    }
+
     private static SaveModel LoadModel()
     {
         if (!PlayerPrefs.HasKey(SaveKey))
@@ -106,6 +147,11 @@ public static class MetaProgressionService
         if (loaded.unlockedAbilities == null)
         {
             loaded.unlockedAbilities = new List<string>();
+        }
+
+        if (loaded.designationStars == null)
+        {
+            loaded.designationStars = new List<int>();
         }
 
         EnsureUnlocksFromLevel(loaded);
@@ -160,6 +206,36 @@ public static class MetaProgressionService
             {
                 model.unlockedAbilities.Add(unlockRule.Key);
             }
+        }
+    }
+
+    private static int GetDesignationStarsFromModel(SaveModel model, int designationNumber)
+    {
+        if (designationNumber <= 0)
+        {
+            return 0;
+        }
+
+        var index = designationNumber - 1;
+        if (model.designationStars == null || index >= model.designationStars.Count)
+        {
+            return 0;
+        }
+
+        return Mathf.Clamp(model.designationStars[index], 0, 3);
+    }
+
+    private static void EnsureDesignationStarCapacity(SaveModel model, int designationNumber)
+    {
+        if (model.designationStars == null)
+        {
+            model.designationStars = new List<int>();
+        }
+
+        var targetSize = Mathf.Max(0, designationNumber);
+        while (model.designationStars.Count < targetSize)
+        {
+            model.designationStars.Add(0);
         }
     }
 }
