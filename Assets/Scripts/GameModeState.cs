@@ -3,7 +3,8 @@ public static class GameModeState
     public enum Mode
     {
         Story = 0,
-        Survival = 1
+        Survival = 1,
+        Puzzle = 2
     }
 
     public static Mode CurrentMode { get; set; } = Mode.Story;

@@ -84,6 +84,74 @@ public class GameScenePrototypeLoop : MonoBehaviour
         new DesignationConfig(12, "Master Relay Engineer", 6, 6, 12, 1.0f, true, true, true, true, true, true, true, true, 4)
     };
 
+    private static readonly PuzzleDefinition[] PuzzleChallenges =
+    {
+        new PuzzleDefinition(
+            "Primer Lock",
+            new DesignationConfig(1, "Puzzle 1", 2, 2, 1, 2.4f, false, false, false, false, false, false, false, false, 1),
+            PromptKind.Single,
+            "Observe the primary node pattern.",
+            "Tap the primary signal node.",
+            false,
+            0),
+        new PuzzleDefinition(
+            "Relay Pair",
+            new DesignationConfig(2, "Puzzle 2", 2, 3, 1, 2.2f, true, false, false, false, false, false, false, false, 2),
+            PromptKind.Sequence,
+            "Observe the two-node relay sequence.",
+            "Replay sequence: 2 -> 5",
+            false,
+            1, 4),
+        new PuzzleDefinition(
+            "Diagonal Ladder",
+            new DesignationConfig(3, "Puzzle 3", 3, 3, 1, 2.0f, true, false, false, false, false, false, false, false, 3),
+            PromptKind.Sequence,
+            "Track the diagonal signal rise.",
+            "Replay sequence: 1 -> 5 -> 9",
+            true,
+            0, 4, 8),
+        new PuzzleDefinition(
+            "Anomaly Spike",
+            new DesignationConfig(4, "Puzzle 4", 3, 3, 1, 1.9f, false, true, false, false, false, false, false, false, 1),
+            PromptKind.Anomaly,
+            "One glyph uses an anomalous frequency.",
+            "Tap the anomalous glyph.",
+            true,
+            5),
+        new PuzzleDefinition(
+            "Triad Filter",
+            new DesignationConfig(5, "Puzzle 5", 3, 4, 1, 1.8f, false, false, true, false, true, false, false, false, 1),
+            PromptKind.MultiSelect,
+            "Ghost noise is present. Lock onto linked nodes only.",
+            "Select all linked nodes (3).",
+            true,
+            2, 5, 6),
+        new PuzzleDefinition(
+            "Drift Channel",
+            new DesignationConfig(6, "Puzzle 6", 4, 4, 1, 1.6f, true, false, false, false, true, true, false, false, 4),
+            PromptKind.Sequence,
+            "Position drift active. Follow identity, not location.",
+            "Replay sequence: 1 -> 6 -> 11 -> 16",
+            true,
+            0, 5, 10, 15),
+        new PuzzleDefinition(
+            "Mask Sweep",
+            new DesignationConfig(7, "Puzzle 7", 4, 4, 1, 1.4f, false, false, true, false, true, true, true, false, 1),
+            PromptKind.MultiSelect,
+            "Frequency mask is active. Ignore color deception.",
+            "Select all linked nodes (4).",
+            true,
+            1, 4, 11, 14),
+        new PuzzleDefinition(
+            "Desync Gauntlet",
+            new DesignationConfig(8, "Puzzle 8", 5, 5, 1, 1.2f, true, true, false, false, true, true, true, true, 5),
+            PromptKind.Sequence,
+            "Final exam: flicker desync with full interference.",
+            "Replay sequence: 7 -> 13 -> 19 -> 25 -> 21",
+            true,
+            6, 12, 18, 24, 20)
+    };
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
@@ -121,6 +189,12 @@ public class GameScenePrototypeLoop : MonoBehaviour
         if (GameModeState.CurrentMode == GameModeState.Mode.Survival)
         {
             StartCoroutine(RunSurvivalModeLoop());
+            return;
+        }
+
+        if (GameModeState.CurrentMode == GameModeState.Mode.Puzzle)
+        {
+            StartCoroutine(RunPuzzleModeLoop());
             return;
         }
 
@@ -481,6 +555,125 @@ public class GameScenePrototypeLoop : MonoBehaviour
         runCompleted = true;
         SetCellsInteractable(false);
         ShowSurvivalSummary(currentDesignationNumber, totalSignalsSeen);
+        WireEndButtons();
+    }
+
+    private IEnumerator RunPuzzleModeLoop()
+    {
+        runCompleted = false;
+        score = 0;
+        combo = 0;
+        bestCombo = 0;
+        correctSignals = 0;
+        totalSignalsSeen = 0;
+        currentDesignationStars = 0;
+        shownTutorialKeys.Clear();
+        LoadPersistentProgress();
+        currentRunLabel = "Puzzle 1";
+        UpdateScoreText();
+        SetCellsInteractable(false);
+        ResetCellVisuals();
+
+        yield return StartCoroutine(ShowTutorialDialog(
+            "puzzle_intro",
+            "Puzzle Mode",
+            "Puzzle mode has fixed challenges with specific solutions.",
+            "Every puzzle is handcrafted and deterministic.\nSolve all puzzles in order."
+        ));
+
+        var solvedCount = 0;
+        var failedAtPuzzle = 0;
+        for (var puzzleIndex = 0; puzzleIndex < PuzzleChallenges.Length; puzzleIndex++)
+        {
+            var puzzle = PuzzleChallenges[puzzleIndex];
+            var config = puzzle.Config;
+            currentDesignationNumber = puzzleIndex + 1;
+            currentRunLabel = $"Puzzle {currentDesignationNumber}/{PuzzleChallenges.Length}";
+            usedAbilitiesThisSignal.Clear();
+            UpdateAbilityButtonState();
+            ConfigureGrid(config.Rows, config.Columns);
+
+            SetPhase($"Puzzle {currentDesignationNumber}: {puzzle.Title}");
+            promptText.text = puzzle.ObservePrompt;
+            yield return new WaitForSeconds(0.75f);
+
+            totalSignalsSeen += 1;
+            activeChallenge = BuildPuzzleChallenge(puzzle, config.Rows * config.Columns);
+            yield return StartCoroutine(ObserveChallenge(config, activeChallenge));
+
+            SetPhase("Solve puzzle");
+            promptText.text = activeChallenge.InputPromptText;
+            yield return new WaitForSeconds(0.2f);
+
+            BeginInputWindow(activeChallenge, puzzle.HasTimeLimit);
+            if (isInputTimeLimited)
+            {
+                while (Time.time < inputDeadline && isAwaitingInput)
+                {
+                    yield return null;
+                }
+            }
+            else
+            {
+                while (isAwaitingInput)
+                {
+                    yield return null;
+                }
+            }
+
+            if (isAwaitingInput && isInputTimeLimited)
+            {
+                inputWasCorrect = false;
+                isAwaitingInput = false;
+            }
+
+            SetCellsInteractable(false);
+            var responseSeconds = Mathf.Max(0f, Time.time - inputStartedAt);
+            var pointsEarned = 0;
+            var xpEarned = 0;
+            if (inputWasCorrect)
+            {
+                correctSignals += 1;
+                combo += 1;
+                if (combo > bestCombo)
+                {
+                    bestCombo = combo;
+                }
+
+                pointsEarned = CalculateSignalScore(activeChallenge) + 35;
+                xpEarned = CalculateSignalXp(activeChallenge) + CalculateSpeedXpBonus(responseSeconds, currentInputWindowDuration, isInputTimeLimited);
+                score += pointsEarned;
+                var progressionDelta = MetaProgressionService.AddXp(xpEarned);
+                LoadPersistentProgress();
+                if (progressionDelta.LeveledUp)
+                {
+                    promptText.text = $"Level Up! {progressionDelta.PreviousLevel} -> {progressionDelta.NewLevel}";
+                }
+
+                solvedCount += 1;
+            }
+            else
+            {
+                combo = 0;
+                failedAtPuzzle = currentDesignationNumber;
+            }
+
+            UpdateAbilityButtonState();
+            UpdateScoreText();
+            yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, pointsEarned, xpEarned, responseSeconds));
+            usedAbilitiesThisSignal.Clear();
+            UpdateAbilityButtonState();
+            yield return new WaitForSeconds(0.22f);
+
+            if (!inputWasCorrect)
+            {
+                break;
+            }
+        }
+
+        runCompleted = true;
+        SetCellsInteractable(false);
+        ShowPuzzleSummary(solvedCount, PuzzleChallenges.Length, failedAtPuzzle);
         WireEndButtons();
     }
 
@@ -994,6 +1187,37 @@ public class GameScenePrototypeLoop : MonoBehaviour
             enableFlicker,
             baseSequenceLength
         );
+    }
+
+    private static PromptChallenge BuildPuzzleChallenge(PuzzleDefinition puzzle, int activeCellCount)
+    {
+        var challenge = new PromptChallenge
+        {
+            Kind = puzzle.Kind,
+            PromptText = puzzle.ObservePrompt,
+            InputPromptText = puzzle.InputPrompt
+        };
+
+        for (var i = 0; i < puzzle.Targets.Length; i++)
+        {
+            var index = puzzle.Targets[i];
+            if (index >= 0 && index < activeCellCount && !challenge.Targets.Contains(index))
+            {
+                challenge.Targets.Add(index);
+            }
+        }
+
+        if (challenge.Targets.Count == 0)
+        {
+            challenge.Targets.Add(0);
+        }
+
+        if (challenge.Kind == PromptKind.MultiSelect)
+        {
+            challenge.TargetSet = new HashSet<int>(challenge.Targets);
+        }
+
+        return challenge;
     }
 
     private IEnumerator ObserveChallenge(DesignationConfig config, PromptChallenge challenge)
@@ -1709,6 +1933,29 @@ public class GameScenePrototypeLoop : MonoBehaviour
         scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
     }
 
+    private void ShowPuzzleSummary(int solvedCount, int totalPuzzles, int failedAtPuzzle)
+    {
+        var accuracy = totalPuzzles == 0 ? 0f : (solvedCount / (float)totalPuzzles) * 100f;
+        SetPhase(solvedCount >= totalPuzzles ? "Puzzle mode complete" : "Puzzle mode failed");
+        promptText.color = promptDefaultColor;
+        if (solvedCount >= totalPuzzles)
+        {
+            promptText.text =
+                "All puzzle locks cleared\n" +
+                $"Solved: {solvedCount}/{totalPuzzles}\n" +
+                $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
+        }
+        else
+        {
+            promptText.text =
+                $"Relay lock failed at Puzzle {failedAtPuzzle}\n" +
+                $"Solved: {solvedCount}/{totalPuzzles}\n" +
+                $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
+        }
+
+        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
+    }
+
     private void WireEndButtons()
     {
         revealEchoButton.onClick.RemoveAllListeners();
@@ -1920,6 +2167,35 @@ public class GameScenePrototypeLoop : MonoBehaviour
         public HashSet<int> TargetSet = new HashSet<int>();
         public string PromptText = string.Empty;
         public string InputPromptText = string.Empty;
+    }
+
+    private class PuzzleDefinition
+    {
+        public readonly string Title;
+        public readonly DesignationConfig Config;
+        public readonly PromptKind Kind;
+        public readonly string ObservePrompt;
+        public readonly string InputPrompt;
+        public readonly bool HasTimeLimit;
+        public readonly int[] Targets;
+
+        public PuzzleDefinition(
+            string title,
+            DesignationConfig config,
+            PromptKind kind,
+            string observePrompt,
+            string inputPrompt,
+            bool hasTimeLimit,
+            params int[] targets)
+        {
+            Title = title;
+            Config = config;
+            Kind = kind;
+            ObservePrompt = observePrompt;
+            InputPrompt = inputPrompt;
+            HasTimeLimit = hasTimeLimit;
+            Targets = targets ?? System.Array.Empty<int>();
+        }
     }
 
     private class DesignationConfig

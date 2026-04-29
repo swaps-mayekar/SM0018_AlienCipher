@@ -10,7 +10,6 @@ public static class MenuStartDecodeHandler
     private const string SurvivalButtonName = "SurvivalButton";
     private const string PuzzleButtonName = "PuzzleButton";
     private const string DailyButtonName = "DailyButton";
-    private const string AchievementsButtonName = "AchievementsButton";
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void WireMenuButtons()
@@ -23,6 +22,7 @@ public static class MenuStartDecodeHandler
         var buttons = Object.FindObjectsByType<Button>(FindObjectsSortMode.None);
         var hasStartButton = false;
         var hasSurvivalButton = false;
+        var hasPuzzleButton = false;
         for (var i = 0; i < buttons.Length; i++)
         {
             var button = buttons[i];
@@ -39,7 +39,7 @@ public static class MenuStartDecodeHandler
                 continue;
             }
 
-            if (button.gameObject.name == SurvivalButtonName)
+            if (button.gameObject.name == SurvivalButtonName || button.gameObject.name == DailyButtonName)
             {
                 button.onClick.RemoveListener(HandleStartSurvivalClicked);
                 button.onClick.AddListener(HandleStartSurvivalClicked);
@@ -49,17 +49,35 @@ public static class MenuStartDecodeHandler
                 {
                     label.text = "Survival Mode";
                 }
+                continue;
+            }
+
+            if (button.gameObject.name == PuzzleButtonName)
+            {
+                button.onClick.RemoveListener(HandleStartPuzzleClicked);
+                button.onClick.AddListener(HandleStartPuzzleClicked);
+                hasPuzzleButton = true;
+                var label = button.GetComponentInChildren<TMPro.TMP_Text>(true);
+                if (label != null)
+                {
+                    label.text = "Puzzle Mode";
+                }
             }
         }
 
         if (!hasStartButton)
         {
-            Debug.LogWarning("StartButton was not found in 1_MenuScene.");
+            Debug.LogWarning("StoryButton was not found in 1_MenuScene.");
         }
 
         if (!hasSurvivalButton)
         {
             Debug.LogWarning("DailyButton was not found for Survival Mode in 1_MenuScene.");
+        }
+
+        if (!hasPuzzleButton)
+        {
+            Debug.LogWarning("Puzzle button was not found in 1_MenuScene.");
         }
     }
 
@@ -72,6 +90,12 @@ public static class MenuStartDecodeHandler
     private static void HandleStartSurvivalClicked()
     {
         GameModeState.CurrentMode = GameModeState.Mode.Survival;
+        SceneManager.LoadScene(GameSceneName);
+    }
+
+    private static void HandleStartPuzzleClicked()
+    {
+        GameModeState.CurrentMode = GameModeState.Mode.Puzzle;
         SceneManager.LoadScene(GameSceneName);
     }
 }
