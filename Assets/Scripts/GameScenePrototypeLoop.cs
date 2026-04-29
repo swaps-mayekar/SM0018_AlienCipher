@@ -56,6 +56,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private int nextLevelXp;
     private int currentDesignationStars;
     private int currentDesignationNumber;
+    private string currentRunLabel = "Designation 1";
     private bool designationResultChoiceMade;
     private DesignationResultChoice designationResultChoice;
 
@@ -117,6 +118,12 @@ public class GameScenePrototypeLoop : MonoBehaviour
         WireCellButtons();
         WireUtilityButtons();
         promptDefaultColor = promptText.color;
+        if (GameModeState.CurrentMode == GameModeState.Mode.Survival)
+        {
+            StartCoroutine(RunSurvivalModeLoop());
+            return;
+        }
+
         StartCoroutine(RunStoryModeLoop());
     }
 
@@ -149,6 +156,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
         {
             var config = StoryDesignations[designationIndex];
             currentDesignationNumber = config.DesignationNumber;
+            currentRunLabel = $"Designation {currentDesignationNumber}";
             combo = 0;
             usedAbilitiesThisSignal.Clear();
             UpdateAbilityButtonState();
@@ -354,6 +362,126 @@ public class GameScenePrototypeLoop : MonoBehaviour
         }
 
         WireUtilityButtons();
+    }
+
+    private IEnumerator RunSurvivalModeLoop()
+    {
+        runCompleted = false;
+        score = 0;
+        combo = 0;
+        bestCombo = 0;
+        correctSignals = 0;
+        totalSignalsSeen = 0;
+        currentDesignationStars = 0;
+        shownTutorialKeys.Clear();
+        LoadPersistentProgress();
+        currentRunLabel = "Survival W1";
+        UpdateScoreText();
+        SetCellsInteractable(false);
+        ResetCellVisuals();
+
+        yield return StartCoroutine(ShowTutorialDialog(
+            "survival_intro",
+            "Survival Mode",
+            "Relay stream is now endless. Decode signals until one collapses.",
+            "Interference increases in waves.\nSurvive as long as possible."
+        ));
+
+        var wave = 1;
+        var running = true;
+        while (running)
+        {
+            var config = BuildSurvivalConfig(wave);
+            currentDesignationNumber = wave;
+            currentRunLabel = $"Survival W{wave}";
+            usedAbilitiesThisSignal.Clear();
+            UpdateAbilityButtonState();
+            ConfigureGrid(config.Rows, config.Columns);
+            SetPhase($"Survival Wave {wave}");
+            promptText.text = $"Grid {config.Rows}x{config.Columns}  |  Interference Tier {Mathf.Clamp((wave + 1) / 2, 1, 6)}";
+            yield return new WaitForSeconds(0.6f);
+
+            for (var signal = 1; signal <= config.SignalCount; signal++)
+            {
+                totalSignalsSeen += 1;
+                activeChallenge = BuildChallenge(config, signal);
+                SetPhase($"Survival Wave {wave} - Signal {signal}/{config.SignalCount}");
+                promptText.text = activeChallenge.PromptText;
+                yield return new WaitForSeconds(0.22f);
+
+                yield return StartCoroutine(ObserveChallenge(config, activeChallenge));
+
+                SetPhase("Signal collapse");
+                promptText.text = activeChallenge.InputPromptText;
+                yield return new WaitForSeconds(0.16f);
+
+                BeginInputWindow(activeChallenge, true);
+                while (Time.time < inputDeadline && isAwaitingInput)
+                {
+                    yield return null;
+                }
+
+                if (isAwaitingInput)
+                {
+                    inputWasCorrect = false;
+                    isAwaitingInput = false;
+                }
+
+                SetCellsInteractable(false);
+                var responseSeconds = Mathf.Max(0f, Time.time - inputStartedAt);
+                var pointsEarned = 0;
+                var xpEarned = 0;
+                if (inputWasCorrect)
+                {
+                    correctSignals += 1;
+                    combo += 1;
+                    if (combo > bestCombo)
+                    {
+                        bestCombo = combo;
+                    }
+
+                    pointsEarned = CalculateSignalScore(activeChallenge);
+                    var baseXp = CalculateSignalXp(activeChallenge);
+                    var speedXp = CalculateSpeedXpBonus(responseSeconds, currentInputWindowDuration, true);
+                    xpEarned = baseXp + speedXp;
+                    score += pointsEarned;
+
+                    var delta = MetaProgressionService.AddXp(xpEarned);
+                    LoadPersistentProgress();
+                    if (delta.LeveledUp)
+                    {
+                        promptText.text = $"Level Up! {delta.PreviousLevel} -> {delta.NewLevel}";
+                    }
+                }
+                else
+                {
+                    combo = 0;
+                }
+
+                UpdateAbilityButtonState();
+                UpdateScoreText();
+                yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, pointsEarned, xpEarned, responseSeconds));
+                usedAbilitiesThisSignal.Clear();
+                UpdateAbilityButtonState();
+                yield return new WaitForSeconds(0.18f);
+
+                if (!inputWasCorrect)
+                {
+                    running = false;
+                    break;
+                }
+            }
+
+            if (running)
+            {
+                wave += 1;
+            }
+        }
+
+        runCompleted = true;
+        SetCellsInteractable(false);
+        ShowSurvivalSummary(currentDesignationNumber, totalSignalsSeen);
+        WireEndButtons();
     }
 
     private IEnumerator ShowRecruitmentTutorial()
@@ -830,6 +958,42 @@ public class GameScenePrototypeLoop : MonoBehaviour
         }
 
         return available[Random.Range(0, available.Count)];
+    }
+
+    private static DesignationConfig BuildSurvivalConfig(int wave)
+    {
+        wave = Mathf.Max(1, wave);
+        var rows = Mathf.Clamp(2 + (wave - 1) / 4, 2, 6);
+        var columns = Mathf.Clamp(2 + (wave - 1) / 3, 2, 6);
+        var revealSeconds = Mathf.Clamp(2.35f - (wave - 1) * 0.08f, 0.7f, 2.35f);
+        var signalCount = 5 + Mathf.Clamp(wave / 3, 0, 3);
+        var allowSequence = wave >= 2;
+        var allowAnomaly = wave >= 4;
+        var allowMultiSelect = wave >= 6;
+        var mixedPrompts = wave >= 5;
+        var enableFakeTiles = wave >= 3;
+        var enableDrift = wave >= 5;
+        var enableColorMask = wave >= 7;
+        var enableFlicker = wave >= 9;
+        var baseSequenceLength = Mathf.Clamp(2 + wave / 5, 2, 4);
+
+        return new DesignationConfig(
+            wave,
+            $"Survival Wave {wave}",
+            rows,
+            columns,
+            signalCount,
+            revealSeconds,
+            allowSequence,
+            allowAnomaly,
+            allowMultiSelect,
+            mixedPrompts,
+            enableFakeTiles,
+            enableDrift,
+            enableColorMask,
+            enableFlicker,
+            baseSequenceLength
+        );
     }
 
     private IEnumerator ObserveChallenge(DesignationConfig config, PromptChallenge challenge)
@@ -1533,6 +1697,18 @@ public class GameScenePrototypeLoop : MonoBehaviour
         scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
     }
 
+    private void ShowSurvivalSummary(int waveReached, int totalSignals)
+    {
+        var accuracy = totalSignals == 0 ? 0f : (correctSignals / (float)totalSignals) * 100f;
+        SetPhase("Survival run ended");
+        promptText.color = promptDefaultColor;
+        promptText.text =
+            $"Wave reached: {waveReached}\n" +
+            $"Correct: {correctSignals}/{totalSignals}\n" +
+            $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
+        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
+    }
+
     private void WireEndButtons()
     {
         revealEchoButton.onClick.RemoveAllListeners();
@@ -1582,7 +1758,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private void UpdateScoreText()
     {
-        scoreText.text = $"Score: {score}    Combo: x{combo}    Designation {currentDesignationNumber}";
+        scoreText.text = $"Score: {score}    Combo: x{combo}    {currentRunLabel}";
     }
 
     private static TMP_Text FindTextByName(string objectName)
