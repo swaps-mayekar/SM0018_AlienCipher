@@ -1944,7 +1944,7 @@ GameObject:
   - component: {fileID: 1832456713}
   - component: {fileID: 1832456712}
   m_Layer: 0
-  m_Name: AcievementsButton
+  m_Name: AchievementsButton
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
