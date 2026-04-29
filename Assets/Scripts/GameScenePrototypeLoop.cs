@@ -19,6 +19,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private readonly List<int> fakeTiles = new List<int>();
     private readonly Dictionary<RectTransform, Vector2> driftOriginalPositions = new Dictionary<RectTransform, Vector2>();
     private readonly HashSet<string> unlockedAbilities = new HashSet<string>();
+    private readonly HashSet<string> shownTutorialKeys = new HashSet<string>();
 
     private TMP_Text phaseText;
     private TMP_Text promptText;
@@ -28,6 +29,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private Button purgeNoiseButton;
     private Button freezeDriftButton;
     private RectTransform gridRoot;
+    private RectTransform boardPanelRoot;
     private GridLayoutGroup gridLayout;
 
     private bool isAwaitingInput;
@@ -38,7 +40,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private bool isInputTimeLimited;
     private bool awaitingDesignationChoice;
     private bool retryCurrentDesignationRequested;
-    private bool exitToMenuRequested;
+    private bool tutorialNextRequested;
+    private bool tutorialSkipRequested;
     private float inputDeadline;
     private float inputStartedAt;
     private float currentInputWindowDuration;
@@ -52,6 +55,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private int playerXp;
     private int nextLevelXp;
     private int currentDesignationStars;
+    private int currentDesignationNumber;
+    private bool designationResultChoiceMade;
+    private DesignationResultChoice designationResultChoice;
 
     private Color promptDefaultColor;
     private PromptChallenge activeChallenge;
@@ -130,26 +136,33 @@ public class GameScenePrototypeLoop : MonoBehaviour
         bestCombo = 0;
         correctSignals = 0;
         totalSignalsSeen = 0;
+        shownTutorialKeys.Clear();
         LoadPersistentProgress();
         UpdateScoreText();
         SetCellsInteractable(false);
         ResetCellVisuals();
+        yield return StartCoroutine(ShowRecruitmentTutorial());
 
         var unlockedDesignation = MetaProgressionService.GetNextUnlockedDesignation(StoryDesignations.Length);
         var designationIndex = Mathf.Clamp(unlockedDesignation - 1, 0, StoryDesignations.Length - 1);
         while (designationIndex < StoryDesignations.Length)
         {
             var config = StoryDesignations[designationIndex];
+            currentDesignationNumber = config.DesignationNumber;
             combo = 0;
             usedAbilitiesThisSignal.Clear();
             UpdateAbilityButtonState();
             ConfigureGrid(config.Rows, config.Columns);
             var designationXpEarned = 0;
             var designationXpAvailable = 0;
+            var designationCorrectSignals = 0;
+            var designationSignalCount = config.SignalCount;
+            var levelBeforeDesignation = playerLevel;
 
             SetPhase($"Designation {config.DesignationNumber}: {config.DisplayName}");
             promptText.text = $"Signals: {config.SignalCount}    Reveal: {config.RevealSeconds:0.0}s";
             yield return new WaitForSeconds(0.9f);
+            yield return StartCoroutine(ShowDesignationTutorial(config.DesignationNumber));
 
             for (var signal = 1; signal <= config.SignalCount; signal++)
             {
@@ -198,6 +211,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 if (inputWasCorrect)
                 {
                     correctSignals += 1;
+                    designationCorrectSignals += 1;
                     combo += 1;
                     if (combo > bestCombo)
                     {
@@ -236,12 +250,41 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 yield return new WaitForSeconds(0.25f);
             }
 
-            currentDesignationStars = CalculateStars(designationXpEarned, designationXpAvailable);
+            currentDesignationStars = CalculateStars(
+                designationXpEarned,
+                designationXpAvailable,
+                designationCorrectSignals,
+                designationSignalCount,
+                config.DesignationNumber);
             var savedStars = MetaProgressionService.GetDesignationStars(config.DesignationNumber);
             if (currentDesignationStars > savedStars)
             {
                 MetaProgressionService.SetDesignationStars(config.DesignationNumber, currentDesignationStars);
                 savedStars = currentDesignationStars;
+            }
+            LoadPersistentProgress();
+            var levelAfterDesignation = playerLevel;
+
+            yield return StartCoroutine(ShowDesignationResultPanel(
+                config,
+                currentDesignationStars,
+                savedStars,
+                levelBeforeDesignation,
+                levelAfterDesignation,
+                designationCorrectSignals,
+                designationSignalCount,
+                designationIndex >= StoryDesignations.Length - 1
+            ));
+
+            if (designationResultChoice == DesignationResultChoice.BackToMenu)
+            {
+                SceneManager.LoadScene("1_MenuScene");
+                yield break;
+            }
+
+            if (designationResultChoice == DesignationResultChoice.Retry)
+            {
+                continue;
             }
 
             if (designationIndex >= StoryDesignations.Length - 1)
@@ -250,21 +293,10 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 continue;
             }
 
-            var nextDesignation = config.DesignationNumber + 1;
             if (savedStars >= 3)
             {
                 designationIndex += 1;
-                SetPhase($"Designation {config.DesignationNumber} complete");
-                promptText.text = $"Stars: {BuildStars(savedStars)}  |  Designation {nextDesignation} unlocked";
-                yield return new WaitForSeconds(0.7f);
                 continue;
-            }
-
-            yield return StartCoroutine(WaitForDesignationGateChoice(config.DesignationNumber, nextDesignation, savedStars));
-            if (exitToMenuRequested)
-            {
-                SceneManager.LoadScene("1_MenuScene");
-                yield break;
             }
         }
 
@@ -279,7 +311,6 @@ public class GameScenePrototypeLoop : MonoBehaviour
         SetCellsInteractable(false);
         awaitingDesignationChoice = true;
         retryCurrentDesignationRequested = false;
-        exitToMenuRequested = false;
 
         SetPhase($"Designation {nextDesignation} locked");
         promptText.text =
@@ -307,7 +338,6 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
         freezeDriftButton.onClick.AddListener(() =>
         {
-            exitToMenuRequested = true;
             awaitingDesignationChoice = false;
         });
 
@@ -326,6 +356,240 @@ public class GameScenePrototypeLoop : MonoBehaviour
         WireUtilityButtons();
     }
 
+    private IEnumerator ShowRecruitmentTutorial()
+    {
+        yield return StartCoroutine(ShowTutorialDialog(
+            "recruitment_intro",
+            "Welcome to Relay Station Aster",
+            "Recruitment Notice: Earth cannot decode raw alien transmissions directly.\nYour station acts as the relay bridge.",
+            "You are joining as an Intern Signal Corps Operator.\nDecode unstable signals and relay them before collapse.",
+            "Promotion Path: Intern -> Specialist -> Engineer.\nEach designation proves faster decoding under interference."
+        ));
+    }
+
+    private IEnumerator ShowDesignationTutorial(int designationNumber)
+    {
+        if (designationNumber == 1)
+        {
+            yield return StartCoroutine(ShowTutorialDialog(
+                "tutorial_core_loop",
+                "Core Procedure",
+                "Observe highlighted glyphs during transmission.",
+                "When signal collapses, reproduce the correct input quickly.",
+                "Consistent successful relays build combo and boost rewards."
+            ));
+        }
+        else if (designationNumber == 2)
+        {
+            yield return StartCoroutine(ShowTutorialDialog(
+                "tutorial_sequence_intro",
+                "Sequence Protocol",
+                "Sequence decoding unlocked.\nSignals now appear in ordered steps.",
+                "Replay the exact order.\nExample: 2 -> 4 -> 1"
+            ));
+        }
+        else if (designationNumber == 5)
+        {
+            yield return StartCoroutine(ShowTutorialDialog(
+                "tutorial_anomaly_intro",
+                "Anomalous Glyph Detection",
+                "Not all prompts are positional now.",
+                "Identify the anomalous glyph signature and isolate it."
+            ));
+        }
+        else if (designationNumber == 6)
+        {
+            yield return StartCoroutine(ShowTutorialDialog(
+                "tutorial_mixed_prompts",
+                "Mixed Prompt Rotation",
+                "Single, Sequence, and Anomaly prompts now rotate.",
+                "Read each prompt before tapping. Adapt quickly."
+            ));
+        }
+        else if (designationNumber == 7)
+        {
+            yield return StartCoroutine(ShowTutorialDialog(
+                "tutorial_fake_signals",
+                "Interference: Ghost Signals",
+                "Fake glyphs may appear after collapse.",
+                "Do not trust every highlighted tile."
+            ));
+        }
+        else if (designationNumber == 8)
+        {
+            yield return StartCoroutine(ShowTutorialDialog(
+                "tutorial_drift_intro",
+                "Interference: Position Drift",
+                "Glyphs may shift slightly during observation.",
+                "Track identity, not location."
+            ));
+        }
+        else if (designationNumber == 9)
+        {
+            yield return StartCoroutine(ShowTutorialDialog(
+                "tutorial_multi_select",
+                "Multi-Select Decode",
+                "Some prompts require selecting multiple valid nodes.",
+                "Complete all required nodes without mistakes."
+            ));
+        }
+        else if (designationNumber == 10)
+        {
+            yield return StartCoroutine(ShowTutorialDialog(
+                "tutorial_masking_desync",
+                "Interference: Frequency Mask + Desync",
+                "Colors can mask true identity.",
+                "Flicker timing is desynced.\nStay focused on signal behavior."
+            ));
+        }
+    }
+
+    private IEnumerator ShowTutorialDialog(string tutorialKey, string title, params string[] pages)
+    {
+        if (shownTutorialKeys.Contains(tutorialKey))
+        {
+            yield break;
+        }
+
+        shownTutorialKeys.Add(tutorialKey);
+        SetCellsInteractable(false);
+        SetGridVisible(false);
+        tutorialSkipRequested = false;
+
+        for (var i = 0; i < pages.Length; i++)
+        {
+            tutorialNextRequested = false;
+            SetPhase(title);
+            promptText.text = pages[i] + $"\n\n({i + 1}/{pages.Length})";
+
+            revealEchoButton.onClick.RemoveAllListeners();
+            stabilizeSignalButton.onClick.RemoveAllListeners();
+            purgeNoiseButton.onClick.RemoveAllListeners();
+            freezeDriftButton.onClick.RemoveAllListeners();
+
+            SetAbilityButtonsVisible(true, false, false, true);
+            SetButtonLabel(revealEchoButton, i == pages.Length - 1 ? "Start" : "Next");
+            SetButtonLabel(freezeDriftButton, "Skip");
+            revealEchoButton.interactable = true;
+            freezeDriftButton.interactable = true;
+
+            revealEchoButton.onClick.AddListener(() => tutorialNextRequested = true);
+            freezeDriftButton.onClick.AddListener(() =>
+            {
+                tutorialSkipRequested = true;
+                tutorialNextRequested = true;
+            });
+
+            while (!tutorialNextRequested)
+            {
+                yield return null;
+            }
+
+            if (tutorialSkipRequested)
+            {
+                break;
+            }
+        }
+
+        SetGridVisible(true);
+        WireUtilityButtons();
+    }
+
+    private IEnumerator ShowDesignationResultPanel(
+        DesignationConfig config,
+        int starsThisRun,
+        int bestStars,
+        int levelBeforeDesignation,
+        int levelAfterDesignation,
+        int designationCorrectSignals,
+        int designationSignalCount,
+        bool isFinalDesignation)
+    {
+        SetCellsInteractable(false);
+        designationResultChoice = DesignationResultChoice.Continue;
+        designationResultChoiceMade = false;
+
+        var promotedText = levelAfterDesignation > levelBeforeDesignation
+            ? $"Promotion confirmed: Level {levelBeforeDesignation} -> {levelAfterDesignation}"
+            : "No promotion this designation.";
+
+        SetPhase($"Designation {config.DesignationNumber} Result");
+        promptText.text =
+            $"{config.DisplayName}\n" +
+            $"Performance: {designationCorrectSignals}/{designationSignalCount} successful relays\n" +
+            $"Stars this run: {BuildStars(starsThisRun)}\n" +
+            $"Best stars: {BuildStars(bestStars)}\n" +
+            promotedText;
+        scoreText.text = $"Score: {score}    Combo: x{combo}    Designation {config.DesignationNumber}";
+
+        revealEchoButton.onClick.RemoveAllListeners();
+        stabilizeSignalButton.onClick.RemoveAllListeners();
+        purgeNoiseButton.onClick.RemoveAllListeners();
+        freezeDriftButton.onClick.RemoveAllListeners();
+
+        if (isFinalDesignation)
+        {
+            SetAbilityButtonsVisible(true, false, false, true);
+            SetButtonLabel(revealEchoButton, "Finish");
+            SetButtonLabel(freezeDriftButton, "Back To Menu");
+            revealEchoButton.interactable = true;
+            freezeDriftButton.interactable = true;
+            revealEchoButton.onClick.AddListener(() =>
+            {
+                designationResultChoice = DesignationResultChoice.Continue;
+                designationResultChoiceMade = true;
+            });
+            freezeDriftButton.onClick.AddListener(() =>
+            {
+                designationResultChoice = DesignationResultChoice.BackToMenu;
+                designationResultChoiceMade = true;
+            });
+        }
+        else if (bestStars >= 3)
+        {
+            SetAbilityButtonsVisible(true, false, false, true);
+            SetButtonLabel(revealEchoButton, "Continue");
+            SetButtonLabel(freezeDriftButton, "Back To Menu");
+            revealEchoButton.interactable = true;
+            freezeDriftButton.interactable = true;
+            revealEchoButton.onClick.AddListener(() =>
+            {
+                designationResultChoice = DesignationResultChoice.Continue;
+                designationResultChoiceMade = true;
+            });
+            freezeDriftButton.onClick.AddListener(() =>
+            {
+                designationResultChoice = DesignationResultChoice.BackToMenu;
+                designationResultChoiceMade = true;
+            });
+        }
+        else
+        {
+            SetAbilityButtonsVisible(true, false, false, true);
+            SetButtonLabel(revealEchoButton, "Retry Designation");
+            SetButtonLabel(freezeDriftButton, "Back To Menu");
+            revealEchoButton.interactable = true;
+            freezeDriftButton.interactable = true;
+            revealEchoButton.onClick.AddListener(() =>
+            {
+                designationResultChoice = DesignationResultChoice.Retry;
+                designationResultChoiceMade = true;
+            });
+            freezeDriftButton.onClick.AddListener(() =>
+            {
+                designationResultChoice = DesignationResultChoice.BackToMenu;
+                designationResultChoiceMade = true;
+            });
+        }
+
+        while (!designationResultChoiceMade)
+        {
+            yield return null;
+        }
+
+        WireUtilityButtons();
+    }
+
     private bool BindSceneUi()
     {
         phaseText = FindTextByName("PhaseText");
@@ -333,9 +597,14 @@ public class GameScenePrototypeLoop : MonoBehaviour
         scoreText = FindTextByName("ScoreText");
         freezeDriftButton = FindButtonByName("PauseButton");
         gridRoot = FindRectByName("GridRoot");
+        boardPanelRoot = FindRectByName("BoardPanel");
         if (gridRoot != null)
         {
             gridLayout = gridRoot.GetComponent<GridLayoutGroup>();
+            if (boardPanelRoot == null)
+            {
+                boardPanelRoot = gridRoot.parent as RectTransform;
+            }
         }
         EnsureAbilityButtons();
         revealEchoButton = FindButtonByName("RevealEchoButton");
@@ -1064,8 +1333,18 @@ public class GameScenePrototypeLoop : MonoBehaviour
         return isTimeLimited ? 12 : 8;
     }
 
-    private static int CalculateStars(int earnedXp, int availableXp)
+    private static int CalculateStars(
+        int earnedXp,
+        int availableXp,
+        int correctSignalsInDesignation,
+        int totalSignalsInDesignation,
+        int designationNumber)
     {
+        if (designationNumber <= 2 && totalSignalsInDesignation > 0 && correctSignalsInDesignation >= totalSignalsInDesignation)
+        {
+            return 3;
+        }
+
         if (availableXp <= 0)
         {
             return 0;
@@ -1093,7 +1372,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private static string BuildStars(int stars)
     {
         var safeStars = Mathf.Clamp(stars, 0, 3);
-        return new string('★', safeStars) + new string('☆', 3 - safeStars);
+        return $"{safeStars}/3";
     }
 
     private void SetCellsInteractable(bool isInteractable)
@@ -1282,6 +1561,20 @@ public class GameScenePrototypeLoop : MonoBehaviour
         freezeDriftButton.gameObject.SetActive(freezeVisible);
     }
 
+    private void SetGridVisible(bool isVisible)
+    {
+        if (boardPanelRoot != null)
+        {
+            boardPanelRoot.gameObject.SetActive(isVisible);
+            return;
+        }
+
+        if (gridRoot != null)
+        {
+            gridRoot.gameObject.SetActive(isVisible);
+        }
+    }
+
     private void SetPhase(string value)
     {
         phaseText.text = value;
@@ -1289,7 +1582,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private void UpdateScoreText()
     {
-        scoreText.text = $"Score: {score}    Combo: x{combo}    Lvl {playerLevel}    XP {playerXp}/{nextLevelXp}";
+        scoreText.text = $"Score: {score}    Combo: x{combo}    Designation {currentDesignationNumber}";
     }
 
     private static TMP_Text FindTextByName(string objectName)
@@ -1435,6 +1728,13 @@ public class GameScenePrototypeLoop : MonoBehaviour
         StabilizeSignal = 2,
         PurgeNoise = 3,
         FreezeDrift = 4
+    }
+
+    private enum DesignationResultChoice
+    {
+        Continue = 0,
+        Retry = 1,
+        BackToMenu = 2
     }
 
     private class PromptChallenge

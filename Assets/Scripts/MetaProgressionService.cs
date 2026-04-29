@@ -82,6 +82,12 @@ public static class MetaProgressionService
         return model.unlockedAbilities.Contains(abilityId);
     }
 
+    public static void ClearAllProgress()
+    {
+        PlayerPrefs.DeleteKey(SaveKey);
+        PlayerPrefs.Save();
+    }
+
     public static int GetDesignationStars(int designationNumber)
     {
         var model = LoadModel();
@@ -107,13 +113,8 @@ public static class MetaProgressionService
 
         for (var designation = 1; designation <= safeTotal; designation++)
         {
-            if (designation == 1)
-            {
-                continue;
-            }
-
-            var prevStars = GetDesignationStarsFromModel(model, designation - 1);
-            if (prevStars < 3)
+            var currentStars = GetDesignationStarsFromModel(model, designation);
+            if (currentStars < 3)
             {
                 return designation;
             }
