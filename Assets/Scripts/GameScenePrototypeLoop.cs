@@ -198,6 +198,12 @@ public class GameScenePrototypeLoop : MonoBehaviour
             return;
         }
 
+        if (GameModeState.CurrentMode == GameModeState.Mode.Daily)
+        {
+            StartCoroutine(RunDailyChallengeLoop());
+            return;
+        }
+
         StartCoroutine(RunStoryModeLoop());
     }
 
@@ -674,6 +680,113 @@ public class GameScenePrototypeLoop : MonoBehaviour
         runCompleted = true;
         SetCellsInteractable(false);
         ShowPuzzleSummary(solvedCount, PuzzleChallenges.Length, failedAtPuzzle);
+        WireEndButtons();
+    }
+
+    private IEnumerator RunDailyChallengeLoop()
+    {
+        runCompleted = false;
+        score = 0;
+        combo = 0;
+        bestCombo = 0;
+        correctSignals = 0;
+        totalSignalsSeen = 0;
+        shownTutorialKeys.Clear();
+        LoadPersistentProgress();
+
+        var today = System.DateTime.Now;
+        var dailySeed = today.Year * 1000 + today.DayOfYear;
+        var dailyRandom = new System.Random(dailySeed);
+        var dailyConfig = BuildDailyConfig();
+        currentDesignationNumber = 1;
+        currentRunLabel = $"Daily {today:MM-dd}";
+        UpdateScoreText();
+        SetCellsInteractable(false);
+        ResetCellVisuals();
+        ConfigureGrid(dailyConfig.Rows, dailyConfig.Columns);
+        UpdateAbilityButtonState();
+
+        yield return StartCoroutine(ShowTutorialDialog(
+            "daily_intro",
+            "Daily Challenge",
+            "One fixed relay profile per day for all operators.",
+            "You get a single run. Survive all daily signals to clear it."
+        ));
+
+        var completed = true;
+        for (var signal = 1; signal <= dailyConfig.SignalCount; signal++)
+        {
+            totalSignalsSeen += 1;
+            activeChallenge = BuildDailyChallenge(dailyConfig, signal, dailyRandom);
+            SetPhase($"Daily Challenge - Signal {signal}/{dailyConfig.SignalCount}");
+            promptText.text = activeChallenge.PromptText;
+            yield return new WaitForSeconds(0.2f);
+
+            yield return StartCoroutine(ObserveChallenge(dailyConfig, activeChallenge));
+
+            SetPhase("Signal collapse");
+            promptText.text = activeChallenge.InputPromptText;
+            yield return new WaitForSeconds(0.16f);
+
+            BeginInputWindow(activeChallenge, true);
+            while (Time.time < inputDeadline && isAwaitingInput)
+            {
+                yield return null;
+            }
+
+            if (isAwaitingInput)
+            {
+                inputWasCorrect = false;
+                isAwaitingInput = false;
+            }
+
+            SetCellsInteractable(false);
+            var responseSeconds = Mathf.Max(0f, Time.time - inputStartedAt);
+            var pointsEarned = 0;
+            var xpEarned = 0;
+            if (inputWasCorrect)
+            {
+                correctSignals += 1;
+                combo += 1;
+                if (combo > bestCombo)
+                {
+                    bestCombo = combo;
+                }
+
+                pointsEarned = CalculateSignalScore(activeChallenge) + 25;
+                var baseXp = CalculateSignalXp(activeChallenge) + 4;
+                var speedXp = CalculateSpeedXpBonus(responseSeconds, currentInputWindowDuration, true);
+                xpEarned = baseXp + speedXp;
+                score += pointsEarned;
+
+                var progressionDelta = MetaProgressionService.AddXp(xpEarned);
+                LoadPersistentProgress();
+                if (progressionDelta.LeveledUp)
+                {
+                    promptText.text = $"Level Up! {progressionDelta.PreviousLevel} -> {progressionDelta.NewLevel}";
+                }
+            }
+            else
+            {
+                combo = 0;
+                completed = false;
+            }
+
+            usedAbilitiesThisSignal.Clear();
+            UpdateAbilityButtonState();
+            UpdateScoreText();
+            yield return StartCoroutine(ShowRoundResultFlash(inputWasCorrect, pointsEarned, xpEarned, responseSeconds));
+            yield return new WaitForSeconds(0.2f);
+
+            if (!inputWasCorrect)
+            {
+                break;
+            }
+        }
+
+        runCompleted = true;
+        SetCellsInteractable(false);
+        ShowDailySummary(completed, dailyConfig.SignalCount);
         WireEndButtons();
     }
 
@@ -1187,6 +1300,84 @@ public class GameScenePrototypeLoop : MonoBehaviour
             enableFlicker,
             baseSequenceLength
         );
+    }
+
+    private static DesignationConfig BuildDailyConfig()
+    {
+        return new DesignationConfig(
+            1,
+            "Daily Challenge",
+            4,
+            4,
+            7,
+            1.45f,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+            true,
+            3
+        );
+    }
+
+    private static PromptChallenge BuildDailyChallenge(DesignationConfig config, int signalNumber, System.Random random)
+    {
+        var challenge = new PromptChallenge();
+        var activeCells = config.Rows * config.Columns;
+        var rotation = signalNumber % 4;
+        if (rotation == 0)
+        {
+            challenge.Kind = PromptKind.MultiSelect;
+            challenge.Targets = BuildUniqueIndicesDeterministic(3, activeCells, random);
+            challenge.TargetSet = new HashSet<int>(challenge.Targets);
+            challenge.PromptText = "Daily profile: track linked nodes";
+            challenge.InputPromptText = "Select all linked nodes";
+            return challenge;
+        }
+
+        if (rotation == 1)
+        {
+            challenge.Kind = PromptKind.Sequence;
+            challenge.Targets = BuildUniqueIndicesDeterministic(3, activeCells, random);
+            challenge.PromptText = "Daily profile: observe ordered relay";
+            challenge.InputPromptText = "Replay sequence in order";
+            return challenge;
+        }
+
+        if (rotation == 2)
+        {
+            challenge.Kind = PromptKind.Anomaly;
+            challenge.Targets = BuildUniqueIndicesDeterministic(1, activeCells, random);
+            challenge.PromptText = "Daily profile: isolate anomalous glyph";
+            challenge.InputPromptText = "Tap the anomalous glyph";
+            return challenge;
+        }
+
+        challenge.Kind = PromptKind.Single;
+        challenge.Targets = BuildUniqueIndicesDeterministic(1, activeCells, random);
+        challenge.PromptText = "Daily profile: lock the primary node";
+        challenge.InputPromptText = "Tap primary signal node";
+        return challenge;
+    }
+
+    private static List<int> BuildUniqueIndicesDeterministic(int count, int maxExclusive, System.Random random)
+    {
+        maxExclusive = Mathf.Max(0, maxExclusive);
+        count = Mathf.Clamp(count, 0, maxExclusive);
+        var result = new List<int>(count);
+        while (result.Count < count)
+        {
+            var candidate = random.Next(0, maxExclusive);
+            if (!result.Contains(candidate))
+            {
+                result.Add(candidate);
+            }
+        }
+
+        return result;
     }
 
     private static PromptChallenge BuildPuzzleChallenge(PuzzleDefinition puzzle, int activeCellCount)
@@ -1953,6 +2144,20 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
         }
 
+        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
+    }
+
+    private void ShowDailySummary(bool completed, int totalSignals)
+    {
+        var accuracy = totalSignals == 0 ? 0f : (correctSignals / (float)totalSignals) * 100f;
+        SetPhase(completed ? "Daily challenge cleared" : "Daily challenge failed");
+        promptText.color = promptDefaultColor;
+        promptText.text =
+            (completed
+                ? "Daily relay cleared\n"
+                : "Daily relay lost\n") +
+            $"Correct: {correctSignals}/{totalSignals}\n" +
+            $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
         scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
     }
 

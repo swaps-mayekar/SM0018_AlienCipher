@@ -23,6 +23,7 @@ public static class MenuStartDecodeHandler
         var hasStartButton = false;
         var hasSurvivalButton = false;
         var hasPuzzleButton = false;
+        var hasDailyButton = false;
         for (var i = 0; i < buttons.Length; i++)
         {
             var button = buttons[i];
@@ -39,7 +40,7 @@ public static class MenuStartDecodeHandler
                 continue;
             }
 
-            if (button.gameObject.name == SurvivalButtonName || button.gameObject.name == DailyButtonName)
+            if (button.gameObject.name == SurvivalButtonName)
             {
                 button.onClick.RemoveListener(HandleStartSurvivalClicked);
                 button.onClick.AddListener(HandleStartSurvivalClicked);
@@ -48,6 +49,19 @@ public static class MenuStartDecodeHandler
                 if (label != null)
                 {
                     label.text = "Survival Mode";
+                }
+                continue;
+            }
+
+            if (button.gameObject.name == DailyButtonName)
+            {
+                button.onClick.RemoveListener(HandleStartDailyClicked);
+                button.onClick.AddListener(HandleStartDailyClicked);
+                hasDailyButton = true;
+                var label = button.GetComponentInChildren<TMPro.TMP_Text>(true);
+                if (label != null)
+                {
+                    label.text = "Daily Challenge";
                 }
                 continue;
             }
@@ -72,7 +86,12 @@ public static class MenuStartDecodeHandler
 
         if (!hasSurvivalButton)
         {
-            Debug.LogWarning("DailyButton was not found for Survival Mode in 1_MenuScene.");
+            Debug.LogWarning("SurvivalButton was not found in 1_MenuScene.");
+        }
+
+        if (!hasDailyButton)
+        {
+            Debug.LogWarning("DailyButton was not found in 1_MenuScene.");
         }
 
         if (!hasPuzzleButton)
@@ -96,6 +115,12 @@ public static class MenuStartDecodeHandler
     private static void HandleStartPuzzleClicked()
     {
         GameModeState.CurrentMode = GameModeState.Mode.Puzzle;
+        SceneManager.LoadScene(GameSceneName);
+    }
+
+    private static void HandleStartDailyClicked()
+    {
+        GameModeState.CurrentMode = GameModeState.Mode.Daily;
         SceneManager.LoadScene(GameSceneName);
     }
 }
