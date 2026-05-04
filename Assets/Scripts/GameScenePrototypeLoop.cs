@@ -5,10 +5,17 @@ using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 
 public class GameScenePrototypeLoop : MonoBehaviour
 {
     private const string GameSceneName = "2_GameScene";
+    private const string GlyphSpriteAssetPath = "Assets/UI/Glyphs.png";
+
+    [SerializeField] private bool useGlyphSpritesForCells = true;
+    [SerializeField] private List<Sprite> glyphSprites = new List<Sprite>();
 
     private readonly List<Button> cellButtons = new List<Button>();
     private readonly List<UnityAction> cellHandlers = new List<UnityAction>();
@@ -1055,6 +1062,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
         }
 
         cellButtons.Sort((a, b) => ExtractCellNumber(a.name).CompareTo(ExtractCellNumber(b.name)));
+        ApplyGlyphSpritesToCells();
         return phaseText != null
             && promptText != null
             && scoreText != null
@@ -1135,9 +1143,10 @@ public class GameScenePrototypeLoop : MonoBehaviour
         cellButtons.Sort((a, b) => ExtractCellNumber(a.name).CompareTo(ExtractCellNumber(b.name)));
         for (var i = 0; i < cellButtons.Count; i++)
         {
-            SetButtonLabel(cellButtons[i], (i + 1).ToString());
+            SetButtonLabel(cellButtons[i], useGlyphSpritesForCells ? string.Empty : (i + 1).ToString());
         }
 
+        ApplyGlyphSpritesToCells();
         return cellButtons.Count >= requiredCount;
     }
 
@@ -1170,7 +1179,82 @@ public class GameScenePrototypeLoop : MonoBehaviour
         var cellSize = Mathf.Clamp(Mathf.Min(sizeX, sizeY), 66f, 170f);
         gridLayout.cellSize = new Vector2(cellSize, cellSize);
         LayoutRebuilder.ForceRebuildLayoutImmediate(gridRoot);
+        ApplyGlyphSpritesToCells();
     }
+
+    private void ApplyGlyphSpritesToCells()
+    {
+        if (!useGlyphSpritesForCells || glyphSprites == null || glyphSprites.Count == 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < cellButtons.Count; i++)
+        {
+            var button = cellButtons[i];
+            if (button == null)
+            {
+                continue;
+            }
+
+            var image = button.GetComponent<Image>();
+            if (image != null)
+            {
+                image.sprite = glyphSprites[i % glyphSprites.Count];
+                image.preserveAspect = true;
+            }
+
+            SetButtonLabel(button, string.Empty);
+        }
+    }
+
+#if UNITY_EDITOR
+    [ContextMenu("Load Glyph Sprites From Assets/UI/Glyphs.png")]
+    private void LoadGlyphSpritesFromAsset()
+    {
+        var loaded = AssetDatabase.LoadAllAssetsAtPath(GlyphSpriteAssetPath);
+        glyphSprites.Clear();
+        for (var i = 0; i < loaded.Length; i++)
+        {
+            if (loaded[i] is Sprite sprite)
+            {
+                glyphSprites.Add(sprite);
+            }
+        }
+
+        glyphSprites.Sort((a, b) => CompareGlyphSpriteNames(a.name, b.name));
+        EditorUtility.SetDirty(this);
+        Debug.Log($"Loaded {glyphSprites.Count} glyph sprites from {GlyphSpriteAssetPath}.");
+    }
+
+    private static int CompareGlyphSpriteNames(string left, string right)
+    {
+        var leftNumber = ExtractTrailingNumber(left);
+        var rightNumber = ExtractTrailingNumber(right);
+        if (leftNumber >= 0 && rightNumber >= 0)
+        {
+            return leftNumber.CompareTo(rightNumber);
+        }
+
+        return string.Compare(left, right, System.StringComparison.Ordinal);
+    }
+
+    private static int ExtractTrailingNumber(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return -1;
+        }
+
+        var underscore = value.LastIndexOf('_');
+        if (underscore < 0 || underscore >= value.Length - 1)
+        {
+            return -1;
+        }
+
+        return int.TryParse(value.Substring(underscore + 1), out var parsed) ? parsed : -1;
+    }
+#endif
 
     private PromptChallenge BuildChallenge(DesignationConfig config, int signalNumber)
     {
