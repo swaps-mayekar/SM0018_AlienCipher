@@ -11,11 +11,28 @@ public static class MenuAchievementsOverlay
     private const string OverlayRootName = "AchievementsOverlay";
     private const string OverlayTextName = "AchievementsText";
     private const string CloseButtonName = "AchievementsCloseButton";
+    private static bool isListeningToSceneLoaded;
 
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    private static void SetupMenuAchievements()
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void Initialize()
     {
-        if (SceneManager.GetActiveScene().name != MenuSceneName)
+        if (!isListeningToSceneLoaded)
+        {
+            SceneManager.sceneLoaded += HandleSceneLoaded;
+            isListeningToSceneLoaded = true;
+        }
+
+        SetupMenuAchievements(SceneManager.GetActiveScene());
+    }
+
+    private static void HandleSceneLoaded(Scene scene, LoadSceneMode _)
+    {
+        SetupMenuAchievements(scene);
+    }
+
+    private static void SetupMenuAchievements(Scene scene)
+    {
+        if (scene.name != MenuSceneName)
         {
             return;
         }
@@ -39,11 +56,11 @@ public static class MenuAchievementsOverlay
         achievementsButton.onClick.RemoveAllListeners();
         achievementsButton.onClick.AddListener(() =>
         {
-            RefreshOverlayText(overlay);
             overlay.gameObject.SetActive(true);
+            RefreshOverlayText(overlay);
         });
 
-        var closeButton = FindButtonByName(CloseButtonName);
+        var closeButton = FindOverlayButton(overlay, CloseButtonName);
         if (closeButton != null)
         {
             closeButton.onClick.RemoveAllListeners();
@@ -141,7 +158,7 @@ public static class MenuAchievementsOverlay
 
     private static void RefreshOverlayText(RectTransform overlay)
     {
-        var text = FindTextByName(OverlayTextName);
+        var text = FindOverlayText(overlay);
         if (text == null)
         {
             return;
@@ -170,6 +187,44 @@ public static class MenuAchievementsOverlay
         sb.AppendLine();
         sb.Append($"Progress: Level {progress.Level}  |  XP {progress.Xp}/{progress.NextLevelXp}");
         text.text = sb.ToString();
+    }
+
+    private static TMP_Text FindOverlayText(RectTransform overlay)
+    {
+        if (overlay == null)
+        {
+            return null;
+        }
+
+        var texts = overlay.GetComponentsInChildren<TMP_Text>(true);
+        for (var i = 0; i < texts.Length; i++)
+        {
+            if (texts[i].gameObject.name == OverlayTextName)
+            {
+                return texts[i];
+            }
+        }
+
+        return null;
+    }
+
+    private static Button FindOverlayButton(RectTransform overlay, string buttonName)
+    {
+        if (overlay == null)
+        {
+            return null;
+        }
+
+        var buttons = overlay.GetComponentsInChildren<Button>(true);
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            if (buttons[i].gameObject.name == buttonName)
+            {
+                return buttons[i];
+            }
+        }
+
+        return null;
     }
 
     private static string FormatAchievement(bool unlocked, string title, string requirement)

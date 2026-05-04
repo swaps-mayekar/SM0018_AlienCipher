@@ -5,11 +5,28 @@ using UnityEngine.SceneManagement;
 public static class MenuProgressDisplay
 {
     private const string MenuSceneName = "1_MenuScene";
+    private static bool isListeningToSceneLoaded;
 
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    private static void RefreshMenuProgressLabel()
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void Initialize()
     {
-        if (SceneManager.GetActiveScene().name != MenuSceneName)
+        if (!isListeningToSceneLoaded)
+        {
+            SceneManager.sceneLoaded += HandleSceneLoaded;
+            isListeningToSceneLoaded = true;
+        }
+
+        RefreshMenuProgressLabel(SceneManager.GetActiveScene());
+    }
+
+    private static void HandleSceneLoaded(Scene scene, LoadSceneMode _)
+    {
+        RefreshMenuProgressLabel(scene);
+    }
+
+    private static void RefreshMenuProgressLabel(Scene scene)
+    {
+        if (scene.name != MenuSceneName)
         {
             return;
         }

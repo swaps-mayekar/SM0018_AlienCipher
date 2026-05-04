@@ -10,11 +10,28 @@ public static class MenuStartDecodeHandler
     private const string SurvivalButtonName = "SurvivalButton";
     private const string PuzzleButtonName = "PuzzleButton";
     private const string DailyButtonName = "DailyButton";
+    private static bool isListeningToSceneLoaded;
 
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    private static void WireMenuButtons()
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void Initialize()
     {
-        if (SceneManager.GetActiveScene().name != MenuSceneName)
+        if (!isListeningToSceneLoaded)
+        {
+            SceneManager.sceneLoaded += HandleSceneLoaded;
+            isListeningToSceneLoaded = true;
+        }
+
+        WireMenuButtons(SceneManager.GetActiveScene());
+    }
+
+    private static void HandleSceneLoaded(Scene scene, LoadSceneMode _)
+    {
+        WireMenuButtons(scene);
+    }
+
+    private static void WireMenuButtons(Scene scene)
+    {
+        if (scene.name != MenuSceneName)
         {
             return;
         }
