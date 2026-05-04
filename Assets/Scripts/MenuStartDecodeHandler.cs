@@ -20,8 +20,6 @@ public static class MenuStartDecodeHandler
             SceneManager.sceneLoaded += HandleSceneLoaded;
             isListeningToSceneLoaded = true;
         }
-
-        WireMenuButtons(SceneManager.GetActiveScene());
     }
 
     private static void HandleSceneLoaded(Scene scene, LoadSceneMode _)

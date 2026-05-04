@@ -15,8 +15,6 @@ public static class MenuProgressDisplay
             SceneManager.sceneLoaded += HandleSceneLoaded;
             isListeningToSceneLoaded = true;
         }
-
-        RefreshMenuProgressLabel(SceneManager.GetActiveScene());
     }
 
     private static void HandleSceneLoaded(Scene scene, LoadSceneMode _)

@@ -21,8 +21,6 @@ public static class MenuAchievementsOverlay
             SceneManager.sceneLoaded += HandleSceneLoaded;
             isListeningToSceneLoaded = true;
         }
-
-        SetupMenuAchievements(SceneManager.GetActiveScene());
     }
 
     private static void HandleSceneLoaded(Scene scene, LoadSceneMode _)
