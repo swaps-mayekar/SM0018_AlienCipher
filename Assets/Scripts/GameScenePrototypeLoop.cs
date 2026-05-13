@@ -31,6 +31,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
     private TMP_Text phaseText;
     private TMP_Text promptText;
     private TMP_Text scoreText;
+    private TMP_Text comboText;
+    private TMP_Text designationText;
     private Button revealEchoButton;
     private Button stabilizeSignalButton;
     private Button purgeNoiseButton;
@@ -232,18 +234,19 @@ public class GameScenePrototypeLoop : MonoBehaviour
         totalSignalsSeen = 0;
         shownTutorialKeys.Clear();
         LoadPersistentProgress();
+        var unlockedDesignation = MetaProgressionService.GetNextUnlockedDesignation(StoryDesignations.Length);
+        var designationIndex = Mathf.Clamp(unlockedDesignation - 1, 0, StoryDesignations.Length - 1);
+        currentRunLabel = StoryDesignations[designationIndex].DisplayName;
         UpdateScoreText();
         SetCellsInteractable(false);
         ResetCellVisuals();
         yield return StartCoroutine(ShowRecruitmentTutorial());
 
-        var unlockedDesignation = MetaProgressionService.GetNextUnlockedDesignation(StoryDesignations.Length);
-        var designationIndex = Mathf.Clamp(unlockedDesignation - 1, 0, StoryDesignations.Length - 1);
         while (designationIndex < StoryDesignations.Length)
         {
             var config = StoryDesignations[designationIndex];
             currentDesignationNumber = config.DesignationNumber;
-            currentRunLabel = $"Designation {currentDesignationNumber}";
+            currentRunLabel = config.DisplayName;
             combo = 0;
             usedAbilitiesThisSignal.Clear();
             UpdateAbilityButtonState();
@@ -263,7 +266,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
             {
                 totalSignalsSeen += 1;
                 activeChallenge = BuildChallenge(config, signal);
-                SetPhase($"Designation {config.DesignationNumber} - Signal {signal}/{config.SignalCount}");
+                SetPhase($"Signal {signal}/{config.SignalCount}");
                 promptText.text = activeChallenge.PromptText;
                 yield return new WaitForSeconds(0.25f);
 
@@ -961,7 +964,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
             $"Stars this run: {BuildStars(starsThisRun)}\n" +
             $"Best stars: {BuildStars(bestStars)}\n" +
             promotedText;
-        scoreText.text = $"Score: {score}    Combo: x{combo}    Designation {config.DesignationNumber}";
+        scoreText.text = $"Final Score: {score}";
+        comboText.text = $"Combo: x{combo}";
+        designationText.text = config.DisplayName;
 
         revealEchoButton.onClick.RemoveAllListeners();
         stabilizeSignalButton.onClick.RemoveAllListeners();
@@ -1036,6 +1041,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
         phaseText = FindTextByName("PhaseText");
         promptText = FindTextByName("PromptText");
         scoreText = FindTextByName("ScoreText");
+        comboText = FindTextByName("ComboText");
+        designationText = FindTextByName("DesignationText");
         freezeDriftButton = FindButtonByName("PauseButton");
         gridRoot = FindRectByName("GridRoot");
         boardPanelRoot = FindRectByName("BoardPanel");
@@ -1066,6 +1073,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
         return phaseText != null
             && promptText != null
             && scoreText != null
+            && comboText != null
+            && designationText != null
             && revealEchoButton != null
             && stabilizeSignalButton != null
             && purgeNoiseButton != null
@@ -2194,6 +2203,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
             $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}\n" +
             $"Stars: {BuildStars(currentDesignationStars)}";
         scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
+        comboText.text = $"Best Combo: x{bestCombo}";
+        designationText.text = $"Level {playerLevel}";
     }
 
     private void ShowSurvivalSummary(int waveReached, int totalSignals)
@@ -2206,6 +2217,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
             $"Correct: {correctSignals}/{totalSignals}\n" +
             $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
         scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
+        comboText.text = $"Best Combo: x{bestCombo}";
+        designationText.text = $"Wave {waveReached}";
     }
 
     private void ShowPuzzleSummary(int solvedCount, int totalPuzzles, int failedAtPuzzle)
@@ -2229,6 +2242,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
         }
 
         scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
+        comboText.text = $"Best Combo: x{bestCombo}";
+        designationText.text = failedAtPuzzle > 0 ? $"Puzzle {failedAtPuzzle}" : "Puzzle Complete";
     }
 
     private void ShowDailySummary(bool completed, int totalSignals)
@@ -2243,6 +2258,8 @@ public class GameScenePrototypeLoop : MonoBehaviour
             $"Correct: {correctSignals}/{totalSignals}\n" +
             $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
         scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
+        comboText.text = $"Best Combo: x{bestCombo}";
+        designationText.text = completed ? "Daily Clear" : "Daily Failed";
     }
 
     private void WireEndButtons()
@@ -2294,7 +2311,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private void UpdateScoreText()
     {
-        scoreText.text = $"Score: {score}    Combo: x{combo}    {currentRunLabel}";
+        scoreText.text = $"Score: {score}";
+        comboText.text = $"Combo: x{combo}";
+        designationText.text = currentRunLabel;
     }
 
     private static TMP_Text FindTextByName(string objectName)
