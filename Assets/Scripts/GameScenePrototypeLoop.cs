@@ -412,7 +412,6 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
         SetPhase($"Designation {nextDesignation} locked");
         promptText.text =
-            $"Stars this designation: {BuildStars(starsEarned)}\n" +
             "Need 3 stars to continue.\n" +
             "Retry this designation or return to menu.";
 
@@ -953,19 +952,19 @@ public class GameScenePrototypeLoop : MonoBehaviour
         designationResultChoice = DesignationResultChoice.Continue;
         designationResultChoiceMade = false;
 
-        var promotedText = levelAfterDesignation > levelBeforeDesignation
-            ? $"Promotion confirmed: Level {levelBeforeDesignation} -> {levelAfterDesignation}"
-            : "No promotion this designation.";
+        var promotedText = isFinalDesignation
+            ? "Final designation complete."
+            : bestStars >= 3
+                ? "Promotion confirmed: next designation unlocked."
+                : "No promotion this designation.";
 
-        SetPhase($"Designation {config.DesignationNumber} Result");
+        SetPhase($"{config.DisplayName} Result");
         promptText.text =
             $"{config.DisplayName}\n" +
             $"Performance: {designationCorrectSignals}/{designationSignalCount} successful relays\n" +
-            $"Stars this run: {BuildStars(starsThisRun)}\n" +
-            $"Best stars: {BuildStars(bestStars)}\n" +
             promotedText;
-        scoreText.text = $"Final Score: {score}";
-        comboText.text = $"Combo: x{combo}";
+        scoreText.text = FormatScoreText(score);
+        comboText.text = FormatComboText(combo);
         designationText.text = config.DisplayName;
 
         revealEchoButton.onClick.RemoveAllListeners();
@@ -1233,7 +1232,6 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
         glyphSprites.Sort((a, b) => CompareGlyphSpriteNames(a.name, b.name));
         EditorUtility.SetDirty(this);
-        Debug.Log($"Loaded {glyphSprites.Count} glyph sprites from {GlyphSpriteAssetPath}.");
     }
 
     private static int CompareGlyphSpriteNames(string left, string right)
@@ -1518,12 +1516,12 @@ public class GameScenePrototypeLoop : MonoBehaviour
             ApplyColorMask(activeCellCount);
         }
 
-        if (config.EnableDrift && !freezeDriftForThisSignal)
+        if (config.EnableDrift && !freezeDriftForThisSignal && challenge.Kind != PromptKind.Anomaly)
         {
             ApplyDrift(activeCellCount, 4f + config.DesignationNumber);
         }
 
-        if (config.EnableFakeTiles)
+        if (config.EnableFakeTiles && challenge.Kind != PromptKind.Anomaly)
         {
             BuildFakeTiles(activeCellCount, config.FakeTileCount, challenge.Targets);
             HighlightTiles(fakeTiles, fakeSignalColor);
@@ -1536,6 +1534,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
         else if (challenge.Kind == PromptKind.Anomaly)
         {
             HighlightTiles(challenge.Targets, anomalyColor);
+            yield return new WaitForSeconds(config.RevealSeconds);
         }
         else
         {
@@ -1906,10 +1905,41 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
         SetAbilityButtonsVisible(revealUnlocked, stabilizeUnlocked, purgeUnlocked, freezeUnlocked);
 
-        revealEchoButton.interactable = revealUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.RevealEcho);
-        stabilizeSignalButton.interactable = stabilizeUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.StabilizeSignal);
-        purgeNoiseButton.interactable = purgeUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.PurgeNoise);
-        freezeDriftButton.interactable = freezeUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.FreezeDrift);
+        var revealEnabled = revealUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.RevealEcho);
+        var stabilizeEnabled = stabilizeUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.StabilizeSignal);
+        var purgeEnabled = purgeUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.PurgeNoise);
+        var freezeEnabled = freezeUnlocked && !usedAbilitiesThisSignal.Contains(AbilityType.FreezeDrift);
+
+        ApplyButtonEnabledState(revealEchoButton, revealEnabled);
+        ApplyButtonEnabledState(stabilizeSignalButton, stabilizeEnabled);
+        ApplyButtonEnabledState(purgeNoiseButton, purgeEnabled);
+        ApplyButtonEnabledState(freezeDriftButton, freezeEnabled);
+    }
+
+    private static void ApplyButtonEnabledState(Button button, bool isEnabled)
+    {
+        if (button == null)
+        {
+            return;
+        }
+
+        button.interactable = isEnabled;
+
+        var buttonImage = button.GetComponent<Image>();
+        if (buttonImage != null)
+        {
+            var color = buttonImage.color;
+            color.a = isEnabled ? 1f : 0.45f;
+            buttonImage.color = color;
+        }
+
+        var labels = button.GetComponentsInChildren<TMP_Text>(true);
+        for (var i = 0; i < labels.Length; i++)
+        {
+            var labelColor = labels[i].color;
+            labelColor.a = isEnabled ? 1f : 0.45f;
+            labels[i].color = labelColor;
+        }
     }
 
     private int CalculateSignalScore(PromptChallenge challenge)
@@ -2012,7 +2042,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
         int totalSignalsInDesignation,
         int designationNumber)
     {
-        if (designationNumber <= 2 && totalSignalsInDesignation > 0 && correctSignalsInDesignation >= totalSignalsInDesignation)
+        if (totalSignalsInDesignation > 0 && correctSignalsInDesignation >= totalSignalsInDesignation)
         {
             return 3;
         }
@@ -2200,10 +2230,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
         promptText.text =
             $"Designation chain complete\n" +
             $"Correct: {correctSignals}/{totalSignalsSeen}\n" +
-            $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}\n" +
-            $"Stars: {BuildStars(currentDesignationStars)}";
-        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
-        comboText.text = $"Best Combo: x{bestCombo}";
+            $"Accuracy: {accuracy:0}%";
+        scoreText.text = FormatScoreText(score);
+        comboText.text = FormatComboText(bestCombo);
         designationText.text = $"Level {playerLevel}";
     }
 
@@ -2215,9 +2244,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
         promptText.text =
             $"Wave reached: {waveReached}\n" +
             $"Correct: {correctSignals}/{totalSignals}\n" +
-            $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
-        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
-        comboText.text = $"Best Combo: x{bestCombo}";
+            $"Accuracy: {accuracy:0}%";
+        scoreText.text = FormatScoreText(score);
+        comboText.text = FormatComboText(bestCombo);
         designationText.text = $"Wave {waveReached}";
     }
 
@@ -2231,18 +2260,18 @@ public class GameScenePrototypeLoop : MonoBehaviour
             promptText.text =
                 "All puzzle locks cleared\n" +
                 $"Solved: {solvedCount}/{totalPuzzles}\n" +
-                $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
+                $"Accuracy: {accuracy:0}%";
         }
         else
         {
             promptText.text =
                 $"Relay lock failed at Puzzle {failedAtPuzzle}\n" +
                 $"Solved: {solvedCount}/{totalPuzzles}\n" +
-                $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
+                $"Accuracy: {accuracy:0}%";
         }
 
-        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
-        comboText.text = $"Best Combo: x{bestCombo}";
+        scoreText.text = FormatScoreText(score);
+        comboText.text = FormatComboText(bestCombo);
         designationText.text = failedAtPuzzle > 0 ? $"Puzzle {failedAtPuzzle}" : "Puzzle Complete";
     }
 
@@ -2256,9 +2285,9 @@ public class GameScenePrototypeLoop : MonoBehaviour
                 ? "Daily relay cleared\n"
                 : "Daily relay lost\n") +
             $"Correct: {correctSignals}/{totalSignals}\n" +
-            $"Accuracy: {accuracy:0}%   Best Combo: x{bestCombo}";
-        scoreText.text = $"Final Score: {score}   |   Level {playerLevel}";
-        comboText.text = $"Best Combo: x{bestCombo}";
+            $"Accuracy: {accuracy:0}%";
+        scoreText.text = FormatScoreText(score);
+        comboText.text = FormatComboText(bestCombo);
         designationText.text = completed ? "Daily Clear" : "Daily Failed";
     }
 
@@ -2275,9 +2304,10 @@ public class GameScenePrototypeLoop : MonoBehaviour
         SetButtonLabel(stabilizeSignalButton, "Stabilize Signal");
         SetButtonLabel(purgeNoiseButton, "Purge Noise");
         SetButtonLabel(freezeDriftButton, "Back To Menu");
-        stabilizeSignalButton.interactable = false;
-        purgeNoiseButton.interactable = false;
-        freezeDriftButton.interactable = true;
+        ApplyButtonEnabledState(revealEchoButton, true);
+        ApplyButtonEnabledState(stabilizeSignalButton, false);
+        ApplyButtonEnabledState(purgeNoiseButton, false);
+        ApplyButtonEnabledState(freezeDriftButton, true);
         freezeDriftButton.onClick.AddListener(() => SceneManager.LoadScene("1_MenuScene"));
 
     }
@@ -2311,9 +2341,19 @@ public class GameScenePrototypeLoop : MonoBehaviour
 
     private void UpdateScoreText()
     {
-        scoreText.text = $"Score: {score}";
-        comboText.text = $"Combo: x{combo}";
+        scoreText.text = FormatScoreText(score);
+        comboText.text = FormatComboText(combo);
         designationText.text = currentRunLabel;
+    }
+
+    private static string FormatScoreText(int value)
+    {
+        return $"Score:\n{value}";
+    }
+
+    private static string FormatComboText(int value)
+    {
+        return $"Combo:\n{value}x";
     }
 
     private static TMP_Text FindTextByName(string objectName)
@@ -2433,7 +2473,7 @@ public class GameScenePrototypeLoop : MonoBehaviour
             case "FreezeDrift":
                 return "Freeze Drift";
             default:
-                return "Ability";
+                return "Signal Utility";
         }
     }
 

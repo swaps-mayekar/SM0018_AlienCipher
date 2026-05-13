@@ -668,7 +668,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: Observe highlighted glyphs
+  m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 782085d91fb564c85bd4382abadc3ed8, type: 2}
   m_sharedMaterial: {fileID: -4624286125469081208, guid: 782085d91fb564c85bd4382abadc3ed8, type: 2}
@@ -1167,7 +1167,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: Pause
+  m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 782085d91fb564c85bd4382abadc3ed8, type: 2}
   m_sharedMaterial: {fileID: -4624286125469081208, guid: 782085d91fb564c85bd4382abadc3ed8, type: 2}
@@ -1446,7 +1446,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: Ability
+  m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 782085d91fb564c85bd4382abadc3ed8, type: 2}
   m_sharedMaterial: {fileID: -4624286125469081208, guid: 782085d91fb564c85bd4382abadc3ed8, type: 2}
@@ -3367,7 +3367,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: Transmission Incoming
+  m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 782085d91fb564c85bd4382abadc3ed8, type: 2}
   m_sharedMaterial: {fileID: -4624286125469081208, guid: 782085d91fb564c85bd4382abadc3ed8, type: 2}

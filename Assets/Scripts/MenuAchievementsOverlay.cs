@@ -125,7 +125,7 @@ public static class MenuAchievementsOverlay
         contentText.alignment = TextAlignmentOptions.TopLeft;
         contentText.color = new Color(0.83f, 0.92f, 0.98f, 1f);
         contentText.textWrappingMode = TextWrappingModes.Normal;
-        contentText.text = "Loading...";
+        contentText.text = string.Empty;
 
         var close = new GameObject(CloseButtonName, typeof(RectTransform), typeof(Image), typeof(Button));
         close.transform.SetParent(panelRect, false);
