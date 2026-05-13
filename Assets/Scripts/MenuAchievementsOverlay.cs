@@ -11,6 +11,13 @@ public static class MenuAchievementsOverlay
     private const string OverlayRootName = "AchievementsOverlay";
     private const string OverlayTextName = "AchievementsText";
     private const string CloseButtonName = "AchievementsCloseButton";
+    private const string PanelName = "AchievementsPanel";
+    private const string TitleName = "AchievementsTitle";
+    private const string AchievementsSpritesheetResourcePath = "UI/AchievementsPanel_Spritesheet";
+    private const string PanelSpriteName = "AchievementsPanel_Panel";
+    private const string HeaderSpriteName = "AchievementsPanel_Header";
+    private const string ButtonSpriteName = "AchievementsPanel_Button";
+    private const string RowSpriteName = "AchievementsPanel_Row";
     private static bool isListeningToSceneLoaded;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -44,12 +51,14 @@ public static class MenuAchievementsOverlay
 
         SetButtonLabel(achievementsButton, "Achievements");
 
-        var overlay = EnsureOverlay();
+        var overlay = FindRectByName(OverlayRootName);
         if (overlay == null)
         {
-            Debug.LogWarning("Achievements overlay could not be created.");
+            Debug.LogWarning("Authored AchievementsOverlay was not found in 1_MenuScene.");
             return;
         }
+
+        ApplyOverlayTheme(overlay);
 
         achievementsButton.onClick.RemoveAllListeners();
         achievementsButton.onClick.AddListener(() =>
@@ -64,94 +73,6 @@ public static class MenuAchievementsOverlay
             closeButton.onClick.RemoveAllListeners();
             closeButton.onClick.AddListener(() => overlay.gameObject.SetActive(false));
         }
-    }
-
-    private static RectTransform EnsureOverlay()
-    {
-        var existing = FindRectByName(OverlayRootName);
-        if (existing != null)
-        {
-            return existing;
-        }
-
-        var canvas = FindRectByName("Canvas");
-        if (canvas == null)
-        {
-            return null;
-        }
-
-        var overlayRoot = new GameObject(OverlayRootName, typeof(RectTransform), typeof(Image));
-        overlayRoot.transform.SetParent(canvas, false);
-        var overlayRect = overlayRoot.GetComponent<RectTransform>();
-        overlayRect.anchorMin = Vector2.zero;
-        overlayRect.anchorMax = Vector2.one;
-        overlayRect.offsetMin = Vector2.zero;
-        overlayRect.offsetMax = Vector2.zero;
-        var overlayImage = overlayRoot.GetComponent<Image>();
-        overlayImage.color = new Color(0f, 0f, 0f, 0.72f);
-
-        var panel = new GameObject("AchievementsPanel", typeof(RectTransform), typeof(Image));
-        panel.transform.SetParent(overlayRect, false);
-        var panelRect = panel.GetComponent<RectTransform>();
-        panelRect.anchorMin = new Vector2(0.08f, 0.15f);
-        panelRect.anchorMax = new Vector2(0.92f, 0.85f);
-        panelRect.offsetMin = Vector2.zero;
-        panelRect.offsetMax = Vector2.zero;
-        var panelImage = panel.GetComponent<Image>();
-        panelImage.color = new Color(0.08f, 0.14f, 0.2f, 0.98f);
-
-        var title = new GameObject("AchievementsTitle", typeof(RectTransform), typeof(TextMeshProUGUI));
-        title.transform.SetParent(panelRect, false);
-        var titleRect = title.GetComponent<RectTransform>();
-        titleRect.anchorMin = new Vector2(0.07f, 0.83f);
-        titleRect.anchorMax = new Vector2(0.93f, 0.95f);
-        titleRect.offsetMin = Vector2.zero;
-        titleRect.offsetMax = Vector2.zero;
-        var titleText = title.GetComponent<TextMeshProUGUI>();
-        titleText.text = "Achievements";
-        titleText.fontSize = 42f;
-        titleText.alignment = TextAlignmentOptions.Center;
-        titleText.color = new Color(0.86f, 0.95f, 1f, 1f);
-
-        var content = new GameObject(OverlayTextName, typeof(RectTransform), typeof(TextMeshProUGUI));
-        content.transform.SetParent(panelRect, false);
-        var contentRect = content.GetComponent<RectTransform>();
-        contentRect.anchorMin = new Vector2(0.08f, 0.2f);
-        contentRect.anchorMax = new Vector2(0.92f, 0.8f);
-        contentRect.offsetMin = Vector2.zero;
-        contentRect.offsetMax = Vector2.zero;
-        var contentText = content.GetComponent<TextMeshProUGUI>();
-        contentText.fontSize = 28f;
-        contentText.alignment = TextAlignmentOptions.TopLeft;
-        contentText.color = new Color(0.83f, 0.92f, 0.98f, 1f);
-        contentText.textWrappingMode = TextWrappingModes.Normal;
-        contentText.text = string.Empty;
-
-        var close = new GameObject(CloseButtonName, typeof(RectTransform), typeof(Image), typeof(Button));
-        close.transform.SetParent(panelRect, false);
-        var closeRect = close.GetComponent<RectTransform>();
-        closeRect.anchorMin = new Vector2(0.32f, 0.05f);
-        closeRect.anchorMax = new Vector2(0.68f, 0.15f);
-        closeRect.offsetMin = Vector2.zero;
-        closeRect.offsetMax = Vector2.zero;
-        var closeImage = close.GetComponent<Image>();
-        closeImage.color = new Color(0.15f, 0.46f, 0.67f, 1f);
-
-        var closeLabel = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
-        closeLabel.transform.SetParent(closeRect, false);
-        var closeLabelRect = closeLabel.GetComponent<RectTransform>();
-        closeLabelRect.anchorMin = Vector2.zero;
-        closeLabelRect.anchorMax = Vector2.one;
-        closeLabelRect.offsetMin = Vector2.zero;
-        closeLabelRect.offsetMax = Vector2.zero;
-        var closeLabelText = closeLabel.GetComponent<TextMeshProUGUI>();
-        closeLabelText.text = "Close";
-        closeLabelText.fontSize = 30f;
-        closeLabelText.alignment = TextAlignmentOptions.Center;
-        closeLabelText.color = Color.white;
-
-        overlayRect.gameObject.SetActive(false);
-        return overlayRect;
     }
 
     private static void RefreshOverlayText(RectTransform overlay)
@@ -176,14 +97,16 @@ public static class MenuAchievementsOverlay
         var hasFreeze = progress.UnlockedAbilities.Contains("FreezeDrift");
 
         var sb = new StringBuilder();
+        sb.AppendLine("<b>Mission Achievements</b>");
+        sb.AppendLine();
         sb.AppendLine(FormatAchievement(progress.Level >= 2, "Cadet Promotion", "Reach Level 2"));
         sb.AppendLine(FormatAchievement(progress.Level >= 5, "Signal Veteran", "Reach Level 5"));
-        sb.AppendLine(FormatAchievement(starsD1 >= 3, "First Perfect Relay", "Earn 3/3 stars on Designation 1"));
+        sb.AppendLine(FormatAchievement(starsD1 >= 3, "First Perfect Relay", "Earn 3 stars on Designation 1"));
         sb.AppendLine(FormatAchievement(totalStars >= 12, "Star Collector", "Earn 12 total stars"));
         sb.AppendLine(FormatAchievement(hasReveal && hasStabilize && hasPurge, "Core Toolkit", "Unlock Reveal, Stabilize, Purge"));
         sb.AppendLine(FormatAchievement(hasReveal && hasStabilize && hasPurge && hasFreeze, "Full Toolkit", "Unlock all abilities"));
         sb.AppendLine();
-        sb.Append($"Progress: Level {progress.Level}  |  XP {progress.Xp}/{progress.NextLevelXp}");
+        sb.Append($"<b>Progress:</b> Level {progress.Level}  |  XP {progress.Xp}/{progress.NextLevelXp}");
         text.text = sb.ToString();
     }
 
@@ -227,7 +150,142 @@ public static class MenuAchievementsOverlay
 
     private static string FormatAchievement(bool unlocked, string title, string requirement)
     {
-        return $"{(unlocked ? "[x]" : "[ ]")} {title}\n    {requirement}";
+        return $"{(unlocked ? "<color=#7CFFC4>●</color>" : "<color=#7A8EA3>●</color>")} <b>{title}</b>\n<color=#A6C8DE>    {requirement}</color>";
+    }
+
+    private static void ApplyOverlayTheme(RectTransform overlay)
+    {
+        if (overlay == null)
+        {
+            return;
+        }
+
+        var panelSprite = TryFindSpriteByName(PanelSpriteName);
+        var headerSprite = TryFindSpriteByName(HeaderSpriteName);
+        var buttonSprite = TryFindSpriteByName(ButtonSpriteName);
+        var rowSprite = TryFindSpriteByName(RowSpriteName);
+
+        var overlayImage = overlay.GetComponent<Image>();
+        if (overlayImage != null)
+        {
+            overlayImage.color = new Color(0f, 0f, 0f, 0.78f);
+        }
+
+        var panel = FindChildImageByName(overlay, PanelName);
+        if (panel != null)
+        {
+            if (panelSprite != null)
+            {
+                panel.sprite = panelSprite;
+                panel.type = Image.Type.Sliced;
+                panel.color = Color.white;
+            }
+            else
+            {
+                panel.color = new Color(0.04f, 0.1f, 0.16f, 0.96f);
+            }
+        }
+
+        var closeButtonImage = FindChildImageByName(overlay, CloseButtonName);
+        if (closeButtonImage != null)
+        {
+            if (buttonSprite != null)
+            {
+                closeButtonImage.sprite = buttonSprite;
+                closeButtonImage.type = Image.Type.Sliced;
+                closeButtonImage.color = Color.white;
+            }
+            else
+            {
+                closeButtonImage.color = new Color(0.12f, 0.42f, 0.58f, 1f);
+            }
+        }
+
+        var titleText = FindTextByName(TitleName);
+        if (titleText != null)
+        {
+            titleText.color = new Color(0.86f, 0.97f, 1f, 1f);
+            titleText.fontStyle = FontStyles.Bold;
+            ApplyHeaderSprite(titleText.rectTransform, headerSprite);
+        }
+
+        var bodyText = FindOverlayText(overlay);
+        if (bodyText != null)
+        {
+            bodyText.color = new Color(0.9f, 0.96f, 1f, 1f);
+            bodyText.fontSize = 30f;
+            bodyText.lineSpacing = 6f;
+
+            if (rowSprite != null)
+            {
+                bodyText.margin = new Vector4(16f, 12f, 16f, 12f);
+            }
+        }
+    }
+
+    private static Image FindChildImageByName(RectTransform overlay, string objectName)
+    {
+        var images = overlay.GetComponentsInChildren<Image>(true);
+        for (var i = 0; i < images.Length; i++)
+        {
+            if (images[i].gameObject.name == objectName)
+            {
+                return images[i];
+            }
+        }
+
+        return null;
+    }
+
+    private static Sprite TryFindSpriteByName(string spriteName)
+    {
+        var resourceSprites = Resources.LoadAll<Sprite>(AchievementsSpritesheetResourcePath);
+        for (var i = 0; i < resourceSprites.Length; i++)
+        {
+            if (resourceSprites[i] != null && resourceSprites[i].name == spriteName)
+            {
+                return resourceSprites[i];
+            }
+        }
+
+        var sprites = Resources.FindObjectsOfTypeAll<Sprite>();
+        for (var i = 0; i < sprites.Length; i++)
+        {
+            if (sprites[i] != null && sprites[i].name == spriteName)
+            {
+                return sprites[i];
+            }
+        }
+
+        return null;
+    }
+
+    private static void ApplyHeaderSprite(RectTransform titleRect, Sprite headerSprite)
+    {
+        if (titleRect == null || headerSprite == null)
+        {
+            return;
+        }
+
+        var existing = titleRect.parent != null
+            ? titleRect.parent.Find("AchievementsHeaderFrame")
+            : null;
+        if (existing == null)
+        {
+            return;
+        }
+
+        var header = existing.gameObject;
+        var rect = header.GetComponent<RectTransform>();
+        rect.anchorMin = titleRect.anchorMin;
+        rect.anchorMax = titleRect.anchorMax;
+        rect.offsetMin = new Vector2(-24f, -12f);
+        rect.offsetMax = new Vector2(24f, 12f);
+
+        var image = header.GetComponent<Image>();
+        image.sprite = headerSprite;
+        image.type = Image.Type.Sliced;
+        image.color = Color.white;
     }
 
     private static void SetButtonLabel(Button button, string label)
@@ -241,12 +299,16 @@ public static class MenuAchievementsOverlay
 
     private static TMP_Text FindTextByName(string objectName)
     {
-        var texts = Object.FindObjectsByType<TMP_Text>(FindObjectsSortMode.None);
-        for (var i = 0; i < texts.Length; i++)
+        var roots = SceneManager.GetActiveScene().GetRootGameObjects();
+        for (var rootIndex = 0; rootIndex < roots.Length; rootIndex++)
         {
-            if (texts[i].gameObject.name == objectName)
+            var texts = roots[rootIndex].GetComponentsInChildren<TMP_Text>(true);
+            for (var i = 0; i < texts.Length; i++)
             {
-                return texts[i];
+                if (texts[i].gameObject.name == objectName)
+                {
+                    return texts[i];
+                }
             }
         }
 
@@ -255,12 +317,16 @@ public static class MenuAchievementsOverlay
 
     private static RectTransform FindRectByName(string objectName)
     {
-        var transforms = Object.FindObjectsByType<RectTransform>(FindObjectsSortMode.None);
-        for (var i = 0; i < transforms.Length; i++)
+        var roots = SceneManager.GetActiveScene().GetRootGameObjects();
+        for (var rootIndex = 0; rootIndex < roots.Length; rootIndex++)
         {
-            if (transforms[i].gameObject.name == objectName)
+            var transforms = roots[rootIndex].GetComponentsInChildren<RectTransform>(true);
+            for (var i = 0; i < transforms.Length; i++)
             {
-                return transforms[i];
+                if (transforms[i].gameObject.name == objectName)
+                {
+                    return transforms[i];
+                }
             }
         }
 
@@ -269,12 +335,16 @@ public static class MenuAchievementsOverlay
 
     private static Button FindButtonByName(string objectName)
     {
-        var buttons = Object.FindObjectsByType<Button>(FindObjectsSortMode.None);
-        for (var i = 0; i < buttons.Length; i++)
+        var roots = SceneManager.GetActiveScene().GetRootGameObjects();
+        for (var rootIndex = 0; rootIndex < roots.Length; rootIndex++)
         {
-            if (buttons[i].gameObject.name == objectName)
+            var buttons = roots[rootIndex].GetComponentsInChildren<Button>(true);
+            for (var i = 0; i < buttons.Length; i++)
             {
-                return buttons[i];
+                if (buttons[i].gameObject.name == objectName)
+                {
+                    return buttons[i];
+                }
             }
         }
 
